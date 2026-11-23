@@ -211,6 +211,81 @@
         "createdAt": { "type": "string" }
       },
       "required": ["name", "email", "message", "createdAt"]
+    },
+    "Cohort": {
+      "title": "Cohort",
+      "description": "Graduating alumni cohort metadata and classroom list",
+      "type": "object",
+      "properties": {
+        "number": { "type": "number" },
+        "name": { "type": "object" },
+        "graduationYearTH": { "type": "string", "maxLength": 10 },
+        "classrooms": { "type": "array" },
+        "cover": { "type": "object" },
+        "motto": { "type": "object" },
+        "memberCount": { "type": "number" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["number", "name", "graduationYearTH", "classrooms", "published"]
+    },
+    "Alumni": {
+      "title": "Alumni",
+      "description": "Public alumni profile entry gated by approval and PDPA consent",
+      "type": "object",
+      "properties": {
+        "cohortId": { "type": "string", "maxLength": 128 },
+        "classroom": { "type": "string", "maxLength": 40 },
+        "classroomM3": { "type": "string", "maxLength": 40 },
+        "prefix": { "type": "object" },
+        "firstName": { "type": "object" },
+        "lastName": { "type": "object" },
+        "nickname": { "type": "object" },
+        "photoThen": { "type": "object" },
+        "photoNow": { "type": "object" },
+        "contacts": { "type": "object" },
+        "consent": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "published": { "type": "boolean" },
+        "submittedBy": { "type": "string", "enum": ["admin", "alumni"] },
+        "referenceCode": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["cohortId", "classroom", "firstName", "lastName", "consent", "status", "published"]
+    },
+    "AlumniPrivateSubmission": {
+      "title": "AlumniPrivateSubmission",
+      "description": "Confidential identity verification data for self-submitted alumni, readable only by admins",
+      "type": "object",
+      "properties": {
+        "alumniId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "submittedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["alumniId", "submittedAt"]
+    },
+    "AlumniRequest": {
+      "title": "AlumniRequest",
+      "description": "Public request for alumni profile edit, permanent removal, consent withdrawal, or missing entry",
+      "type": "object",
+      "properties": {
+        "referenceCode": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["edit", "remove", "withdraw_consent", "add_missing"] },
+        "targetAlumniId": { "type": "string", "maxLength": 128 },
+        "cohortNumber": { "type": "number" },
+        "requesterName": { "type": "string", "maxLength": 150 },
+        "requesterContact": { "type": "string", "maxLength": 150 },
+        "details": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["pending", "in_review", "completed", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["referenceCode", "type", "requesterName", "requesterContact", "details", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -228,6 +303,10 @@
     "/settings/{docId}": { "schema": "Setting", "description": "Site-wide configuration and stats" },
     "/admins/{email}": { "schema": "Admin", "description": "Role-based admin access indexed by lowercase Google email" },
     "/auditLogs/{id}": { "schema": "AuditLog", "description": "Security audit logs" },
-    "/messages/{id}": { "schema": "Message", "description": "Contact form submissions" }
+    "/messages/{id}": { "schema": "Message", "description": "Contact form submissions" },
+    "/cohorts/{id}": { "schema": "Cohort", "description": "Published graduating cohorts for the Alumni Directory" },
+    "/alumni/{id}": { "schema": "Alumni", "description": "Public approved alumni profiles gated by PDPA consent" },
+    "/alumni_private/{alumniId}": { "schema": "AlumniPrivateSubmission", "description": "Private identity verification records for alumni submissions, admin-only readable" },
+    "/alumni_requests/{id}": { "schema": "AlumniRequest", "description": "Edit, removal, consent withdrawal, and missing record requests" }
   }
 }

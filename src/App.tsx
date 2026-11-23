@@ -28,6 +28,11 @@ const Complaint = lazy(() => import('./pages/Complaint').then(m => ({ default: m
 const TrackComplaint = lazy(() => import('./pages/TrackComplaint').then(m => ({ default: m.TrackComplaint })));
 const Contact = lazy(() => import('./pages/Contact').then(m => ({ default: m.Contact })));
 const NotFound = lazy(() => import('./pages/NotFound').then(m => ({ default: m.NotFound })));
+const AlumniDirectory = lazy(() => import('./pages/alumni/AlumniDirectory').then(m => ({ default: m.AlumniDirectory })));
+const AlumniCohort = lazy(() => import('./pages/alumni/AlumniCohort').then(m => ({ default: m.AlumniCohort })));
+const AlumniProfileRoute = lazy(() => import('./pages/alumni/AlumniProfileRoute').then(m => ({ default: m.AlumniProfileRoute })));
+const AlumniSubmit = lazy(() => import('./pages/alumni/AlumniSubmit').then(m => ({ default: m.AlumniSubmit })));
+const AlumniRequestPage = lazy(() => import('./pages/alumni/AlumniRequestPage').then(m => ({ default: m.AlumniRequestPage })));
 
 // Admin Lazy Pages
 const AdminLayout = lazy(() => import('./admin/AdminLayout').then(m => ({ default: m.AdminLayout })));
@@ -37,6 +42,9 @@ const AdminNews = lazy(() => import('./admin/AdminNews').then(m => ({ default: m
 const AdminEvents = lazy(() => import('./admin/AdminEvents').then(m => ({ default: m.AdminEvents })));
 const AdminDownloads = lazy(() => import('./admin/AdminDownloads').then(m => ({ default: m.AdminDownloads })));
 const AdminPeople = lazy(() => import('./admin/AdminPeople').then(m => ({ default: m.AdminPeople })));
+const AdminCohorts = lazy(() => import('./admin/AdminCohorts').then(m => ({ default: m.AdminCohorts })));
+const AdminAlumni = lazy(() => import('./admin/AdminAlumni').then(m => ({ default: m.AdminAlumni })));
+const AdminAlumniInbox = lazy(() => import('./admin/AdminAlumniInbox').then(m => ({ default: m.AdminAlumniInbox })));
 const AdminComplaints = lazy(() => import('./admin/AdminComplaints').then(m => ({ default: m.AdminComplaints })));
 const AdminUsers = lazy(() => import('./admin/AdminUsers').then(m => ({ default: m.AdminUsers })));
 const AdminSettings = lazy(() => import('./admin/AdminSettings').then(m => ({ default: m.AdminSettings })));
@@ -167,6 +175,48 @@ const publicChildrenRoutes: RouteObject[] = [
     ),
   },
   {
+    path: 'alumni',
+    element: (
+      <Suspense fallback={<PageFallback />}>
+        <AlumniDirectory />
+      </Suspense>
+    ),
+  },
+  {
+    path: 'alumni/submit',
+    element: (
+      <Suspense fallback={<PageFallback />}>
+        <AlumniSubmit />
+      </Suspense>
+    ),
+  },
+  {
+    path: 'alumni/request',
+    element: (
+      <Suspense fallback={<PageFallback />}>
+        <AlumniRequestPage />
+      </Suspense>
+    ),
+  },
+  {
+    path: 'alumni/:cohortId',
+    element: (
+      <Suspense fallback={<PageFallback />}>
+        <AlumniCohort />
+      </Suspense>
+    ),
+    children: [
+      {
+        path: ':alumniId',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AlumniProfileRoute />
+          </Suspense>
+        ),
+      },
+    ],
+  },
+  {
     path: '*',
     element: (
       <Suspense fallback={<PageFallback />}>
@@ -245,6 +295,30 @@ const router = createBrowserRouter([
         element: (
           <Suspense fallback={<PageFallback />}>
             <AdminPeople />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'cohorts',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AdminCohorts />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'alumni',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AdminAlumni />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'alumni-inbox',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AdminAlumniInbox />
           </Suspense>
         ),
       },

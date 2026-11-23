@@ -13,6 +13,10 @@ import {
   ComplaintAlertsProvider,
   usePendingComplaints,
 } from './ComplaintAlertsContext';
+import {
+  AlumniAlertsProvider,
+  usePendingAlumniAlerts,
+} from './AlumniAlertsContext';
 import { FirstLoginAlertsModal } from '../components/admin/FirstLoginAlertsModal';
 import { NewComplaintToast } from '../components/admin/NewComplaintToast';
 import { installAudioUnlock } from '../lib/alertSound';
@@ -26,7 +30,10 @@ import {
   ComplaintsIcon,
   BannersIcon,
   SettingsIcon,
-  SecurityIcon
+  SecurityIcon,
+  CohortIcon,
+  AlumniRosterIcon,
+  AlumniInboxIcon
 } from '../components/admin/AdminIcons';
 
 const PendingBadge: React.FC<{ count: number; pulseTick: number }> = ({ count, pulseTick }) => {
@@ -57,6 +64,11 @@ const PendingBadge: React.FC<{ count: number; pulseTick: number }> = ({ count, p
 const AdminLayoutShell: React.FC = () => {
   const { user, role, logout, isAdmin } = useAdminAuth();
   const { pendingCount, pulseTick, soundEnabled, toggleSound, indexError } = usePendingComplaints();
+  const {
+    totalPendingCount: alumniPendingCount,
+    pulseTick: alumniPulseTick,
+    indexError: alumniIndexError,
+  } = usePendingAlumniAlerts();
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
@@ -65,6 +77,8 @@ const AdminLayoutShell: React.FC = () => {
   }, []);
 
   if (!user) return null;
+
+  const totalAlertsBadge = pendingCount + alumniPendingCount;
 
   const roleLabel =
     role === 'super_admin' ? 'Super Admin' :
@@ -81,6 +95,9 @@ const AdminLayoutShell: React.FC = () => {
     { path: '/admin/events', label: 'ปฏิทินกิจกรรม', icon: <CalendarIcon /> },
     { path: '/admin/downloads', label: 'เอกสารดาวน์โหลด', icon: <DocumentIcon /> },
     { path: '/admin/people', label: 'บุคลากร/ทำเนียบ', icon: <UsersIcon /> },
+    { path: '/admin/cohorts', label: 'รุ่นศิษย์เก่า', icon: <CohortIcon /> },
+    { path: '/admin/alumni', label: 'ทำเนียบศิษย์เก่า', icon: <AlumniRosterIcon />, exact: true },
+    { path: '/admin/alumni-inbox', label: 'กล่องรับศิษย์เก่า', icon: <AlumniInboxIcon />, showAlumniBadge: true },
     { path: '/admin/complaints', label: 'เรื่องร้องเรียน/เสนอแนะ', icon: <ComplaintsIcon />, showPendingBadge: true },
     ...(isAdmin ? [
       { path: '/admin/settings', label: 'ตั้งค่าเว็บไซต์', icon: <SettingsIcon /> },
@@ -142,6 +159,9 @@ const AdminLayoutShell: React.FC = () => {
                     {item.icon}
                   </span>
                   <span className="truncate">{item.label}</span>
+                  {item.showAlumniBadge && (
+                    <PendingBadge count={alumniPendingCount} pulseTick={alumniPulseTick} />
+                  )}
                   {item.showPendingBadge && (
                     <PendingBadge count={pendingCount} pulseTick={pulseTick} />
                   )}
@@ -214,15 +234,15 @@ const AdminLayoutShell: React.FC = () => {
               onClick={() => setMobileSidebarOpen(!mobileSidebarOpen)}
               aria-expanded={mobileSidebarOpen}
               aria-label={
-                pendingCount > 0
-                  ? `เปิดเมนูผู้ดูแลระบบ (มีเรื่องร้องเรียนค้าง ${pendingCount} เรื่อง)`
+                totalAlertsBadge > 0
+                  ? `เปิดเมนูผู้ดูแลระบบ (มีรายการรอดำเนินการ ${totalAlertsBadge} รายการ)`
                   : 'เปิดเมนูผู้ดูแลระบบ'
               }
               className="relative inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 border border-gold-border/30 rounded-sm text-heading bg-surface hover:bg-bg-alt"
             >
               {mobileSidebarOpen ? <X size={15} /> : <List size={15} />}
               <span>เมนู</span>
-              {pendingCount > 0 && (
+              {totalAlertsBadge > 0 && (
                 <span
                   aria-hidden="true"
                   className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-error ring-2 ring-surface-elevated"
@@ -251,6 +271,9 @@ const AdminLayoutShell: React.FC = () => {
                 >
                   <span>{item.icon}</span>
                   <span className="truncate">{item.label}</span>
+                  {item.showAlumniBadge && (
+                    <PendingBadge count={alumniPendingCount} pulseTick={alumniPulseTick} />
+                  )}
                   {item.showPendingBadge && (
                     <PendingBadge count={pendingCount} pulseTick={pulseTick} />
                   )}
@@ -297,9 +320,9 @@ const AdminLayoutShell: React.FC = () => {
 
         {/* Content Outlet */}
         <main className="p-4 sm:p-6 md:p-10 flex-1 overflow-y-auto">
-          {indexError && (
+          {(indexError || alumniIndexError) && (
             <div className="mb-4 p-3 bg-warning-bg border-l-4 border-warning text-xs text-warning rounded-sm">
-              การแจ้งเตือนเรื่องร้องเรียนแบบเรียลไทม์ต้องสร้างดัชนี (Firestore Index) เพิ่มเติม: {indexError}
+              การแจ้งเตือนแบบเรียลไทม์ต้องสร้างดัชนี (Firestore Index) เพิ่มเติม: {indexError || alumniIndexError}
             </div>
           )}
           <Outlet />
@@ -331,7 +354,9 @@ export const AdminLayout: React.FC = () => {
 
   return (
     <ComplaintAlertsProvider>
-      <AdminLayoutShell />
+      <AlumniAlertsProvider>
+        <AdminLayoutShell />
+      </AlumniAlertsProvider>
     </ComplaintAlertsProvider>
   );
 };

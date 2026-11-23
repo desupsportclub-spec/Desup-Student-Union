@@ -16,6 +16,8 @@ interface SeoHeadProps {
   description?: string;
   /** ใส่ชื่อเว็บไซต์ต่อท้ายหรือไม่ (ค่าเริ่มต้น true ยกเว้นหน้าหลัก) */
   appendSiteName?: boolean;
+  /** ป้องกันการเก็บดัชนีจากเครื่องมือค้นหาสำหรับหน้ารายชื่อส่วนบุคคล */
+  noIndex?: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
   title,
   description,
   appendSiteName = true,
+  noIndex = false,
 }) => {
   const { lang } = useLanguage();
   const { t } = useTranslation();
@@ -50,6 +53,7 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
     <Helmet htmlAttributes={{ lang }}>
       <title>{fullTitle}</title>
       <meta name="description" content={metaDesc} />
+      {noIndex && <meta name="robots" content="noindex,nofollow" />}
       <meta property="og:title" content={fullTitle} />
       <meta property="og:description" content={metaDesc} />
       <meta property="og:locale" content={lang === 'en' ? 'en_US' : 'th_TH'} />

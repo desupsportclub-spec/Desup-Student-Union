@@ -246,3 +246,92 @@ export interface SiteSettings {
     eventsCount?: number;
   };
 }
+
+export interface L10n {
+  th: string;
+  en?: string;
+}
+
+export interface Cohort {
+  id?: string;
+  number: number;
+  name: L10n;
+  graduationYearTH: string;
+  classrooms: string[];
+  cover?: ImageAsset;
+  motto?: L10n;
+  memberCount: number;
+  published: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AlumniContactPlatform = 'instagram' | 'facebook' | 'line' | 'tiktok';
+
+export interface AlumniContacts {
+  instagram?: string;
+  facebook?: string;
+  line?: string;
+  tiktok?: string;
+}
+
+export type AlumniConsentBasis = 'self' | 'admin_recorded' | 'school_record_pending_review';
+
+export interface AlumniConsent {
+  publishProfile: boolean;
+  publishContacts: boolean;
+  guardianConsent?: boolean;
+  basis: AlumniConsentBasis;
+  evidenceNote?: string;
+  consentedAt: string;
+}
+
+export type AlumniStatus = 'pending' | 'approved' | 'rejected';
+
+export interface Alumni {
+  id?: string;
+  cohortId: string;
+  classroom: string;
+  classroomM3?: string;
+  prefix: L10n;
+  firstName: L10n;
+  lastName: L10n;
+  nickname?: L10n | string;
+  photoThen?: ImageAsset;
+  photoNow?: ImageAsset;
+  contacts: AlumniContacts;
+  consent: AlumniConsent;
+  status: AlumniStatus;
+  published: boolean;
+  submittedBy: 'admin' | 'alumni';
+  referenceCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlumniPrivateSubmission {
+  alumniId: string;
+  studentId?: string;
+  phone?: string;
+  email?: string;
+  submittedAt: string;
+}
+
+export type AlumniRequestType = 'edit' | 'remove' | 'withdraw_consent' | 'add_missing';
+export type AlumniRequestStatus = 'pending' | 'in_review' | 'completed' | 'rejected';
+
+export interface AlumniRequest {
+  id?: string;
+  referenceCode: string;
+  type: AlumniRequestType;
+  targetAlumniId?: string;
+  cohortNumber?: number;
+  requesterName: string;
+  requesterContact: string;
+  details: string;
+  status: AlumniRequestStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

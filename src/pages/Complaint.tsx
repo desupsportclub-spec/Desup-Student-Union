@@ -529,9 +529,11 @@ export const Complaint: React.FC = () => {
             <h2 className="font-serif text-xl font-semibold text-heading">
               {t('complaint.step3Heading')}
             </h2>
-            <p className="text-xs text-text-muted">
-              {t('complaint.step3Sub')}
-            </p>
+            {t('complaint.step3Sub') && (
+              <p className="text-xs text-text-muted">
+                {t('complaint.step3Sub')}
+              </p>
+            )}
           </div>
 
           <div className="space-y-4">

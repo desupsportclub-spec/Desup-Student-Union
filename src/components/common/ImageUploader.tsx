@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { uploadImage, createAssetFromUrl } from '../../lib/imageService';
 import { ImageAsset } from '../../types';
 
@@ -16,6 +17,7 @@ interface ImageUploaderProps {
   maxSizeMB?: number;
   hideUrlTab?: boolean;
   hideAltText?: boolean;
+  useI18n?: boolean;
 }
 
 export const ImageUploader: React.FC<ImageUploaderProps> = ({
@@ -27,7 +29,9 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   maxSizeMB,
   hideUrlTab = false,
   hideAltText = false,
+  useI18n = false,
 }) => {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<'upload' | 'url'>('upload');
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -38,6 +42,27 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const currentUrl = typeof value === 'object' ? value?.url : (typeof value === 'string' ? value : '');
+
+  useEffect(() => {
+    setAltText(typeof value === 'object' ? value?.alt || '' : '');
+  }, [value]);
+
+  const lbl = {
+    uploadTab: useI18n ? t('imageUploader.uploadTab') : 'อัปโหลดไฟล์จากเครื่อง / ถ่ายภาพ',
+    urlTab: useI18n ? t('imageUploader.urlTab') : 'ระบุลิงก์รูปภาพ (URL)',
+    previewAlt: useI18n ? t('imageUploader.previewAlt') : 'พรีวิวรูปภาพ',
+    noAlt: useI18n ? t('imageUploader.noAlt') : 'ไม่มีคำอธิบาย alt',
+    changePhoto: useI18n ? t('imageUploader.changePhoto') : 'เปลี่ยนรูป',
+    removePhoto: useI18n ? t('imageUploader.removePhoto') : 'ลบรูป',
+    uploading: useI18n ? t('imageUploader.uploading') : 'กำลังบีบอัดและอัปโหลด...',
+    clickToSelect: useI18n ? t('imageUploader.clickToSelect') : 'คลิกเพื่อเลือกรูปภาพ หรือถ่ายจากมือถือ',
+    supportedFormats: useI18n ? t('imageUploader.supportedFormats') : 'รองรับไฟล์ JPG, PNG, WebP (บีบอัดลงฐานข้อมูลอัตโนมัติ)',
+    importBtn: useI18n ? t('imageUploader.importBtn') : 'นำเข้า',
+    urlHint: useI18n ? t('imageUploader.urlHint') : 'วางลิงก์รูปภาพโดยตรงที่เปิดดูได้สาธารณะ',
+    altLabel: useI18n ? t('imageUploader.altLabel') : 'คำอธิบายรูปภาพ (Alt Text ภาษาไทย - สำหรับการเข้าถึงและ SEO)',
+    processError: useI18n ? t('imageUploader.processError') : 'เกิดข้อผิดพลาดในการประมวลผลรูปภาพ',
+    urlError: useI18n ? t('imageUploader.urlError') : 'ไม่สามารถโหลดรูปภาพจากลิงก์ที่ระบุได้ กรุณาตรวจสอบ URL',
+  };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -58,7 +83,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       setUploadProgress(100);
       onChange(asset);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการประมวลผลรูปภาพ";
+      const msg = err instanceof Error ? err.message : lbl.processError;
       setErrorMsg(msg);
     } finally {
       setIsUploading(false);
@@ -75,11 +100,11 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     setErrorMsg(null);
     setIsUploading(true);
     try {
-      const asset = await createAssetFromUrl(urlInput.trim(), altText || "รูปภาพ");
+      const asset = await createAssetFromUrl(urlInput.trim(), altText || lbl.previewAlt);
       onChange(asset);
       setUrlInput('');
-    } catch (err) {
-      setErrorMsg("ไม่สามารถโหลดรูปภาพจากลิงก์ที่ระบุได้ กรุณาตรวจสอบ URL");
+    } catch {
+      setErrorMsg(lbl.urlError);
     } finally {
       setIsUploading(false);
     }
@@ -91,14 +116,24 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
   return (
     <div className="border border-gold-border/20 bg-surface p-4 rounded-sm space-y-3">
-      <div className="flex items-center justify-between border-b border-gold-border/15 pb-2">
+      {/* Keep file input mounted at all times so both dropzone and "Change photo" work */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={handleFileSelect}
+        disabled={isUploading}
+      />
+
+      <div className="flex items-center justify-between border-b border-gold-border/15 pb-2 gap-2">
         <div className="flex items-center gap-4 text-xs font-medium">
           <button
             type="button"
             onClick={() => setTab('upload')}
             className={`pb-1 transition-colors ${tab === 'upload' ? 'border-b-2 border-gold text-heading font-semibold' : 'text-text-muted hover:text-heading'}`}
           >
-            อัปโหลดไฟล์จากเครื่อง / ถ่ายภาพ
+            {lbl.uploadTab}
           </button>
           {!hideUrlTab && (
             <button
@@ -106,11 +141,11 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
               onClick={() => setTab('url')}
               className={`pb-1 transition-colors ${tab === 'url' ? 'border-b-2 border-gold text-heading font-semibold' : 'text-text-muted hover:text-heading'}`}
             >
-              ระบุลิงก์รูปภาพ (URL)
+              {lbl.urlTab}
             </button>
           )}
         </div>
-        <span className="text-[11px] text-gold-text">{aspectRatioLabel}</span>
+        <span className="text-[11px] text-gold-text shrink-0">{aspectRatioLabel}</span>
       </div>
 
       {/* Preview if exists */}
@@ -118,27 +153,29 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
         <div className="relative group border border-gold-border/30 overflow-hidden bg-bg-alt max-h-64 flex items-center justify-center">
           <img
             src={currentUrl}
-            alt={altText || "พรีวิวรูปภาพ"}
+            alt={altText || lbl.previewAlt}
             className="max-h-64 w-auto object-contain"
           />
-          <div className="absolute inset-0 bg-anchor-bg/80 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2 p-3 text-anchor-text text-xs">
+          <div className="absolute inset-0 bg-anchor-bg/80 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2 p-3 text-anchor-text text-xs">
             {!hideAltText && (
-              <p className="line-clamp-1 text-center font-medium">{altText || "ไม่มีคำอธิบาย alt"}</p>
+              <p className="line-clamp-1 text-center font-medium">{altText || lbl.noAlt}</p>
             )}
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-1 bg-brand text-brand-contrast text-xs hover:bg-brand-hover transition-colors"
+                onClick={() => !isUploading && fileInputRef.current?.click()}
+                disabled={isUploading}
+                className="px-3 py-1 bg-brand text-brand-contrast text-xs hover:bg-brand-hover transition-colors cursor-pointer"
               >
-                เปลี่ยนรูป
+                {lbl.changePhoto}
               </button>
               <button
                 type="button"
                 onClick={handleRemove}
-                className="px-3 py-1 bg-error text-brand-contrast text-xs hover:opacity-90 transition-opacity"
+                disabled={isUploading}
+                className="px-3 py-1 bg-error text-brand-contrast text-xs hover:opacity-90 transition-opacity cursor-pointer"
               >
-                ลบรูป
+                {lbl.removePhoto}
               </button>
             </div>
           </div>
@@ -148,25 +185,25 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       {/* Upload Tab */}
       {(hideUrlTab || tab === 'upload') && !currentUrl && (
         <div
+          role="button"
+          tabIndex={0}
           onClick={() => !isUploading && fileInputRef.current?.click()}
+          onKeyDown={(e) => {
+            if ((e.key === 'Enter' || e.key === ' ') && !isUploading) {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
           className="border-2 border-dashed border-gold-border/30 hover:border-gold transition-colors cursor-pointer p-6 flex flex-col items-center justify-center text-center bg-bg-alt/40"
         >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            className="hidden"
-            onChange={handleFileSelect}
-            disabled={isUploading}
-          />
           <svg className="w-8 h-8 text-gold-text mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>
           <p className="text-sm font-medium text-heading">
-            {isUploading ? 'กำลังบีบอัดและอัปโหลด...' : 'คลิกเพื่อเลือกรูปภาพ หรือถ่ายจากมือถือ'}
+            {isUploading ? lbl.uploading : lbl.clickToSelect}
           </p>
           <p className="text-xs text-text-muted mt-1">
-            รองรับไฟล์ JPG, PNG, WebP (บีบอัดลงฐานข้อมูลอัตโนมัติ)
+            {lbl.supportedFormats}
           </p>
 
           {isUploading && (
@@ -196,11 +233,11 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
               disabled={isUploading}
               className="px-4 py-1.5 bg-brand text-brand-contrast text-xs hover:bg-brand-hover transition-colors"
             >
-              นำเข้า
+              {lbl.importBtn}
             </button>
           </div>
           <p className="text-[11px] text-text-muted">
-            วางลิงก์รูปภาพโดยตรงที่เปิดดูได้สาธารณะ
+            {lbl.urlHint}
           </p>
         </form>
       )}
@@ -209,7 +246,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       {!hideAltText && (
         <div className="pt-2 border-t border-gold-border/15">
           <label className="block text-[11px] font-medium text-heading mb-1">
-            คำอธิบายรูปภาพ (Alt Text ภาษาไทย - สำหรับการเข้าถึงและ SEO)
+            {lbl.altLabel}
           </label>
           <input
             type="text"

@@ -14,7 +14,7 @@ import {
   getDocFromCache,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { NewsItem, BannerItem, EventItem, PersonItem, DownloadItem } from '../types';
+import { NewsItem, BannerItem, EventItem, PersonItem, DownloadItem, Cohort, Alumni } from '../types';
 
 const CACHE_TTL_MS = 60_000; // 1 minute fresh window before background refresh
 
@@ -38,6 +38,12 @@ let peopleInFlight: Promise<PersonItem[]> | null = null;
 
 let downloadsCache: CacheEntry<DownloadItem[]> | null = null;
 let downloadsInFlight: Promise<DownloadItem[]> | null = null;
+
+let cohortsCache: CacheEntry<Cohort[]> | null = null;
+let cohortsInFlight: Promise<Cohort[]> | null = null;
+
+const alumniCohortCache = new Map<string, CacheEntry<Alumni[]>>();
+const alumniCohortInFlight = new Map<string, Promise<Alumni[]>>();
 
 function buildNewsSignature(items: NewsItem[]): string {
   return items
@@ -103,6 +109,14 @@ export function getCachedPeopleSync(): PersonItem[] | null {
 
 export function getCachedDownloadsSync(): DownloadItem[] | null {
   return downloadsCache?.data ?? null;
+}
+
+export function getCachedCohortsSync(): Cohort[] | null {
+  return cohortsCache?.data ?? null;
+}
+
+export function getCachedAlumniByCohortSync(cohortId: string): Alumni[] | null {
+  return alumniCohortCache.get(cohortId)?.data ?? null;
 }
 
 /**
@@ -487,12 +501,295 @@ export function prefetchNews(): void {
   void loadPublishedNews().catch(() => {});
 }
 
+function buildCohortSignature(items: Cohort[]): string {
+  return items
+    .map(
+      (c) =>
+        `${c.id ?? ''}:${c.number}:${c.graduationYearTH}:${c.memberCount}:${c.updatedAt ?? ''}`
+    )
+    .join('|');
+}
+
+function sortCohorts(items: Cohort[]): Cohort[] {
+  return [...items].sort((a, b) => {
+    const numDiff = (b.number || 0) - (a.number || 0);
+    if (numDiff !== 0) return numDiff;
+    return (b.graduationYearTH || '').localeCompare(a.graduationYearTH || '');
+  });
+}
+
+function sanitizePublicAlumni(raw: Alumni): Alumni | null {
+  if (!raw.published || raw.status !== 'approved' || !raw.consent?.publishProfile) {
+    return null;
+  }
+  return {
+    ...raw,
+    contacts: raw.consent?.publishContacts ? raw.contacts || {} : {},
+  };
+}
+
+function sortAlumni(items: Alumni[]): Alumni[] {
+  const collator = new Intl.Collator('th');
+  return [...items].sort((a, b) => {
+    const classCmp = collator.compare(a.classroom || '', b.classroom || '');
+    if (classCmp !== 0) return classCmp;
+    const nameA = `${a.firstName?.th || ''} ${a.lastName?.th || ''}`.trim();
+    const nameB = `${b.firstName?.th || ''} ${b.lastName?.th || ''}`.trim();
+    return collator.compare(nameA, nameB);
+  });
+}
+
+function buildAlumniSignature(items: Alumni[]): string {
+  return items
+    .map(
+      (a) =>
+        `${a.id ?? ''}:${a.classroom}:${a.updatedAt ?? ''}:${a.consent?.publishContacts ? 1 : 0}`
+    )
+    .join('|');
+}
+
+/**
+ * Fetch published cohorts with memory cache, request deduplication,
+ * and IndexedDB cache-first hydration. Sorted newest first.
+ */
+export async function loadPublishedCohorts(
+  onUpdate?: (items: Cohort[]) => void,
+  forceRefresh = false
+): Promise<Cohort[]> {
+  const now = Date.now();
+  if (!forceRefresh && cohortsCache) {
+    onUpdate?.(cohortsCache.data);
+    if (now - cohortsCache.fetchedAt < CACHE_TTL_MS) {
+      return cohortsCache.data;
+    }
+    void fetchFreshCohorts(onUpdate);
+    return cohortsCache.data;
+  }
+  return fetchFreshCohorts(onUpdate);
+}
+
+async function fetchFreshCohorts(onUpdate?: (items: Cohort[]) => void): Promise<Cohort[]> {
+  if (cohortsInFlight) {
+    const res = await cohortsInFlight;
+    onUpdate?.(res);
+    return res;
+  }
+
+  const cohortsQuery = query(collection(db, 'cohorts'), where('published', '==', true));
+
+  cohortsInFlight = (async () => {
+    if (!cohortsCache && onUpdate) {
+      try {
+        const cachedSnap = await getDocsFromCache(cohortsQuery);
+        if (!cachedSnap.empty) {
+          const list: Cohort[] = [];
+          cachedSnap.forEach((d) => {
+            const c = { id: d.id, ...d.data() } as Cohort;
+            if (c.published) list.push(c);
+          });
+          const sorted = sortCohorts(list);
+          cohortsCache = {
+            data: sorted,
+            signature: buildCohortSignature(sorted),
+            fetchedAt: 0,
+          };
+          onUpdate(sorted);
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    const snap = await getDocs(cohortsQuery);
+    const list: Cohort[] = [];
+    snap.forEach((d) => {
+      const c = { id: d.id, ...d.data() } as Cohort;
+      if (c.published) list.push(c);
+    });
+    const sorted = sortCohorts(list);
+    const sig = buildCohortSignature(sorted);
+    const changed = !cohortsCache || cohortsCache.signature !== sig;
+    cohortsCache = { data: sorted, signature: sig, fetchedAt: Date.now() };
+    if (changed) onUpdate?.(sorted);
+    return sorted;
+  })();
+
+  try {
+    return await cohortsInFlight;
+  } finally {
+    cohortsInFlight = null;
+  }
+}
+
+/**
+ * Fetch a single published cohort by ID with cache-first hydration.
+ */
+export async function loadCohortById(
+  cohortId: string,
+  onUpdate?: (cohort: Cohort | null) => void
+): Promise<Cohort | null> {
+  const fromMemory = cohortsCache?.data.find((c) => c.id === cohortId);
+  if (fromMemory) {
+    onUpdate?.(fromMemory);
+  } else {
+    try {
+      const cachedDoc = await getDocFromCache(doc(db, 'cohorts', cohortId));
+      if (cachedDoc.exists()) {
+        const item = { id: cachedDoc.id, ...cachedDoc.data() } as Cohort;
+        if (item.published) onUpdate?.(item);
+      }
+    } catch {
+      // Cache miss
+    }
+  }
+
+  const snap = await getDoc(doc(db, 'cohorts', cohortId));
+  if (!snap.exists()) {
+    onUpdate?.(null);
+    return null;
+  }
+  const fresh = { id: snap.id, ...snap.data() } as Cohort;
+  if (!fresh.published) {
+    onUpdate?.(null);
+    return null;
+  }
+  onUpdate?.(fresh);
+  return fresh;
+}
+
+/**
+ * Fetch published & approved alumni for a cohort, enforcing consent gates
+ * and stripping contacts if publishContacts is false.
+ */
+export async function loadPublishedAlumniByCohort(
+  cohortId: string,
+  onUpdate?: (items: Alumni[]) => void,
+  forceRefresh = false
+): Promise<Alumni[]> {
+  const now = Date.now();
+  const cached = alumniCohortCache.get(cohortId);
+  if (!forceRefresh && cached) {
+    onUpdate?.(cached.data);
+    if (now - cached.fetchedAt < CACHE_TTL_MS) {
+      return cached.data;
+    }
+    void fetchFreshAlumniByCohort(cohortId, onUpdate);
+    return cached.data;
+  }
+
+  return fetchFreshAlumniByCohort(cohortId, onUpdate);
+}
+
+async function fetchFreshAlumniByCohort(
+  cohortId: string,
+  onUpdate?: (items: Alumni[]) => void
+): Promise<Alumni[]> {
+  const existingInFlight = alumniCohortInFlight.get(cohortId);
+  if (existingInFlight) {
+    const res = await existingInFlight;
+    onUpdate?.(res);
+    return res;
+  }
+
+  const alumniQuery = query(
+    collection(db, 'alumni'),
+    where('cohortId', '==', cohortId),
+    where('published', '==', true),
+    where('status', '==', 'approved'),
+    where('consent.publishProfile', '==', true)
+  );
+
+  const req = (async () => {
+    const currentCache = alumniCohortCache.get(cohortId);
+    if (!currentCache && onUpdate) {
+      try {
+        const cachedSnap = await getDocsFromCache(alumniQuery);
+        if (!cachedSnap.empty) {
+          const list: Alumni[] = [];
+          cachedSnap.forEach((d) => {
+            const sanitized = sanitizePublicAlumni({ id: d.id, ...d.data() } as Alumni);
+            if (sanitized) list.push(sanitized);
+          });
+          const sorted = sortAlumni(list);
+          alumniCohortCache.set(cohortId, {
+            data: sorted,
+            signature: buildAlumniSignature(sorted),
+            fetchedAt: 0,
+          });
+          onUpdate(sorted);
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    const snap = await getDocs(alumniQuery);
+    const list: Alumni[] = [];
+    snap.forEach((d) => {
+      const sanitized = sanitizePublicAlumni({ id: d.id, ...d.data() } as Alumni);
+      if (sanitized) list.push(sanitized);
+    });
+    const sorted = sortAlumni(list);
+    const sig = buildAlumniSignature(sorted);
+    const prev = alumniCohortCache.get(cohortId);
+    const changed = !prev || prev.signature !== sig;
+    alumniCohortCache.set(cohortId, { data: sorted, signature: sig, fetchedAt: Date.now() });
+    if (changed) onUpdate?.(sorted);
+    return sorted;
+  })();
+
+  alumniCohortInFlight.set(cohortId, req);
+  try {
+    return await req;
+  } finally {
+    alumniCohortInFlight.delete(cohortId);
+  }
+}
+
+/**
+ * Fetch a single public alumni profile by ID, enforcing publishProfile + approved + published.
+ */
+export async function loadAlumniProfile(
+  alumniId: string,
+  onUpdate?: (item: Alumni | null) => void
+): Promise<Alumni | null> {
+  for (const entry of alumniCohortCache.values()) {
+    const hit = entry.data.find((a) => a.id === alumniId);
+    if (hit) {
+      onUpdate?.(hit);
+      break;
+    }
+  }
+
+  try {
+    const cachedDoc = await getDocFromCache(doc(db, 'alumni', alumniId));
+    if (cachedDoc.exists()) {
+      const sanitized = sanitizePublicAlumni({ id: cachedDoc.id, ...cachedDoc.data() } as Alumni);
+      if (sanitized) onUpdate?.(sanitized);
+    }
+  } catch {
+    // Ignore cache miss
+  }
+
+  const snap = await getDoc(doc(db, 'alumni', alumniId));
+  if (!snap.exists()) {
+    onUpdate?.(null);
+    return null;
+  }
+
+  const fresh = sanitizePublicAlumni({ id: snap.id, ...snap.data() } as Alumni);
+  onUpdate?.(fresh);
+  return fresh;
+}
+
 export function invalidatePublicDataCache(
-  target: 'news' | 'banners' | 'events' | 'people' | 'downloads' | 'all' = 'all'
+  target: 'news' | 'banners' | 'events' | 'people' | 'downloads' | 'cohorts' | 'alumni' | 'all' = 'all'
 ): void {
   if (target === 'news' || target === 'all') newsCache = null;
   if (target === 'banners' || target === 'all') bannersCache = null;
   if (target === 'events' || target === 'all') eventsCache = null;
   if (target === 'people' || target === 'all') peopleCache = null;
   if (target === 'downloads' || target === 'all') downloadsCache = null;
+  if (target === 'cohorts' || target === 'all') cohortsCache = null;
+  if (target === 'alumni' || target === 'all') alumniCohortCache.clear();
 }

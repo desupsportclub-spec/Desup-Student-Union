@@ -142,7 +142,7 @@ export const Navbar: React.FC<NavbarProps> = ({ tickerItems = [] }) => {
           </LocLink>
 
           {/* ส่วนที่ 2: เมนูนำทางหลักบนเดสก์ท็อป */}
-          <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-sm font-medium text-text">
+          <nav className="hidden lg:flex items-center gap-3.5 xl:gap-6 text-[13px] xl:text-sm font-medium text-text">
             <LocLink
               to="/"
               className={`hover:text-accent transition-colors whitespace-nowrap shrink-0 ${
@@ -190,6 +190,15 @@ export const Navbar: React.FC<NavbarProps> = ({ tickerItems = [] }) => {
                 )}
               </AnimatePresence>
             </div>
+
+            <LocLink
+              to="/alumni"
+              className={`hover:text-accent transition-colors whitespace-nowrap shrink-0 ${
+                basePathname.startsWith('/alumni') ? 'text-accent font-semibold' : ''
+              }`}
+            >
+              {t('nav.alumni')}
+            </LocLink>
 
             {/* เมนูย่อย: ข่าวสาร */}
             <div
@@ -448,6 +457,18 @@ export const Navbar: React.FC<NavbarProps> = ({ tickerItems = [] }) => {
                     </div>
                   )}
                 </div>
+
+                <LocLink
+                  to="/alumni"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`flex items-center justify-between min-h-[42px] px-3 py-2 rounded-sm text-[15px] font-medium whitespace-nowrap transition-colors ${
+                    isActivePath('/alumni')
+                      ? 'bg-brand/80 text-anchor-gold'
+                      : 'text-anchor-text/90 hover:bg-anchor-text/5 hover:text-anchor-text'
+                  }`}
+                >
+                  <span>{t('nav.alumni')}</span>
+                </LocLink>
 
                 {/* เมนูย่อย: ข่าวสารและประกาศ */}
                 <div>

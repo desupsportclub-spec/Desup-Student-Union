@@ -104,3 +104,32 @@ export const SecurityIcon: React.FC<IconProps> = ({ className = "w-4 h-4", size 
     <path d="M9 12L11 14L15 10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="text-gold" />
   </svg>
 );
+
+// 11. รุ่นศิษย์เก่า (Alumni Cohorts)
+export const CohortIcon: React.FC<IconProps> = ({ className = "w-4 h-4", size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+    <path d="M12 4L3 8.5L12 13L21 8.5L12 4Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" className="text-gold" />
+    <path d="M6 10.5V16C6 17.8 8.7 19.5 12 19.5C15.3 19.5 18 17.8 18 16V10.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M21 9V15" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className="text-gold" />
+  </svg>
+);
+
+// 12. ทะเบียนศิษย์เก่า (Alumni Roster & Profiles)
+export const AlumniRosterIcon: React.FC<IconProps> = ({ className = "w-4 h-4", size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+    <rect x="4" y="3.5" width="16" height="17" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+    <circle cx="12" cy="9.5" r="2.5" stroke="currentColor" strokeWidth="1.5" className="text-gold" />
+    <path d="M8 16.5C8 14.5 9.8 13.5 12 13.5C14.2 13.5 16 14.5 16 16.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+
+// 13. กล่องรับตรวจสอบศิษย์เก่าและคำร้อง PDPA (Alumni Submissions & Requests Inbox)
+export const AlumniInboxIcon: React.FC<IconProps> = ({ className = "w-4 h-4", size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+    <path d="M4 5.5C4 4.67157 4.67157 4 5.5 4H18.5C19.3284 4 20 4.67157 20 5.5V18.5C20 19.3284 19.3284 20 18.5 20H5.5C4.67157 20 4 19.3284 4 18.5V5.5Z" stroke="currentColor" strokeWidth="1.6" />
+    <path d="M4 14H8.5L10 16.5H14L15.5 14H20" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+    <path d="M9.5 9.5L11.2 11.2L15 7.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="text-gold" />
+  </svg>
+);
+
+

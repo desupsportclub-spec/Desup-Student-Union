@@ -36,6 +36,7 @@
       "advisors": "Advisory Board",
       "hall": "Hall of Presidents"
     },
+    "alumni": "Alumni Directory",
     "news": "News",
     "newsAndAnnouncements": "News",
     "newsSub": {
@@ -83,11 +84,13 @@
       "news": "News",
       "event": "Event",
       "download": "Document",
-      "person": "Directory"
+      "person": "Directory",
+      "cohort": "Alumni Cohort"
     },
     "pageHints": {
       "calendar": "Student activities and schedules",
-      "downloads": "Official documents and forms"
+      "downloads": "Official documents and forms",
+      "alumni": "Graduating cohorts and alumni profiles"
     }
   },
   "theme": {
@@ -427,7 +430,7 @@
     "backBtn": "← Back",
     "nextToStep3": "Next: Sender Options →",
     "step3Heading": "Step 3: Identity & Tracking Preferences",
-    "step3Sub": "Every submission is issued a Case ID so you can track its progress.",
+    "step3Sub": "",
     "anonTitle": "Anonymous",
     "anonDesc": "No sender details will be stored. Follow progress via your Case ID.",
     "identifiedTitle": "Identified",
@@ -600,7 +603,251 @@
       "contact": {
         "title": "Contact the Student Union",
         "desc": "Contact information and location map of Demonstration School of University of Phayao Student Union."
+      },
+      "alumni": {
+        "title": "Alumni Directory",
+        "desc": "Graduating cohorts and alumni directory of Demonstration School, University of Phayao."
+      },
+      "alumniCohort": {
+        "title": "Cohort Roster",
+        "desc": "Classrooms and alumni list for this graduating cohort."
+      },
+      "alumniProfile": {
+        "title": "Alumni Profile",
+        "desc": "Alumni profile from Demonstration School, University of Phayao."
+      },
+      "alumniSubmit": {
+        "title": "Submit Alumni Profile — Alumni Directory",
+        "desc": "Self-submission form for Demonstration School, University of Phayao alumni awaiting admin review."
+      },
+      "alumniRequest": {
+        "title": "Request Alumni Edit or Removal",
+        "desc": "Submit a request to update details, withdraw consent, or report a missing alumni record."
       }
+    }
+  },
+  "alumni": {
+    "eyebrowEn": "ALUMNI DIRECTORY",
+    "eyebrowTh": "CLASS ARCHIVE",
+    "title": "Alumni Directory",
+    "intro": "An official archive honoring graduating classes and alumni of Demonstration School, University of Phayao, arranged by cohort and classroom.",
+    "submitCta": "Submit Alumni Info",
+    "submitSelfCta": "Submit Your Profile",
+    "cohortLabel": "Cohort",
+    "cohortWithNumber": "Cohort {{number}}",
+    "graduatedYearPrefix": "Graduated Academic Year {{year}}",
+    "gradYearLabel": "Graduated Academic Year",
+    "roomLabel": "Room/Class",
+    "thenLabel": "Then",
+    "nowLabel": "Now",
+    "membersCountLabel": "{{count}} alumni",
+    "latestCohortBadge": "Latest Cohort",
+    "searchPlaceholder": "Search cohort number, name, or year...",
+    "searchAria": "Search alumni cohorts",
+    "allYears": "All Cohorts",
+    "yearRangeRecent": "2023–2026",
+    "yearRangeEarlier": "2017–2022",
+    "clearFilter": "Clear filters",
+    "emptyTitle": "No matching cohorts found",
+    "emptyDesc": "No published cohorts match your current search or year range filter.",
+    "breadcrumbDirectory": "Alumni Directory",
+    "roomsHeading": "Classrooms in Cohort",
+    "roomsM3Label": "Mathayom 3 (M.3)",
+    "roomsM6Label": "Mathayom 6 (M.6)",
+    "roomsOtherLabel": "Other Classrooms",
+    "levelAllTab": "All Levels",
+    "levelM3Tab": "M.3",
+    "levelM6Tab": "M.6",
+    "directoryHeading": "Alumni Roster",
+    "allRoomsTab": "All",
+    "memberSearchPlaceholder": "Search full name or nickname...",
+    "memberSearchAria": "Search alumni in this cohort",
+    "loadMore": "Load More ({{remaining}})",
+    "emptyMembersTitle": "No alumni matched this filter",
+    "emptyMembersDesc": "You can help enrich this cohort archive by submitting your profile.",
+    "cohortNotFoundTitle": "Cohort Not Found",
+    "cohortNotFoundDesc": "This cohort may not yet be published or the URL is invalid.",
+    "backToDirectory": "← Back to Alumni Directory",
+    "backToCohort": "← Back to Cohort",
+    "profileModalAria": "Alumni Profile",
+    "openLightboxHint": "Click photo to enlarge",
+    "contactsHeading": "Public Contact Channels",
+    "contactsWithheldNotice": "Contact channels are kept private in accordance with the alumnus's privacy consent.",
+    "requestEditCta": "Request Edit / Removal",
+    "profileNotFoundTitle": "Alumni Profile Not Found",
+    "profileNotFoundDesc": "This record may be awaiting review, removed, or withdrawn by its owner.",
+    "phaseNoticeTitle": "Submission & Privacy Request Forms Opening Next",
+    "phaseNoticeDesc": "Self-submission and edit/removal request forms will arrive in the next release. Please contact the Student Union for urgent updates.",
+    "platforms": {
+      "instagram": "Instagram",
+      "facebook": "Facebook",
+      "line": "LINE",
+      "tiktok": "TikTok"
+    }
+  },
+  "imageUploader": {
+    "uploadTab": "Upload File / Take Photo",
+    "urlTab": "Image URL",
+    "previewAlt": "Image preview",
+    "noAlt": "No alt text",
+    "changePhoto": "Change Photo",
+    "removePhoto": "Remove",
+    "uploading": "Compressing & uploading...",
+    "clickToSelect": "Click to choose a photo or take one on mobile",
+    "supportedFormats": "Supports JPG, PNG, WebP (auto-resized)",
+    "importBtn": "Import",
+    "urlHint": "Paste a direct publicly accessible image URL",
+    "altLabel": "Image description (Alt Text)",
+    "processError": "Failed to process image",
+    "urlError": "Unable to load image from the provided URL"
+  },
+  "alumniSubmit": {
+    "eyebrowEn": "ALUMNI SUBMISSION",
+    "eyebrowTh": "SELF SUBMISSION",
+    "title": "Submit Your Alumni Profile",
+    "subtitle": "Contribute your profile and memories to the directory. All submissions are reviewed by administrators prior to publication.",
+    "noCohortsWarning": "No cohorts are currently open for submissions. Please contact the Student Union.",
+    "sectionProfile": {
+      "heading": "1. Cohort, Classroom & Full Name",
+      "cohortLabel": "Graduating Cohort *",
+      "cohortPlaceholder": "Select your cohort",
+      "cohortOption": "Cohort {{number}} · {{name}} (Class of {{year}})",
+      "classroomNote": "Enter your M.3 and/or M.6 classroom (at least one is required).",
+      "classroomM3Label": "M.3 Classroom",
+      "classroomM3Placeholder": "Select M.3 room (optional)",
+      "classroomM3CustomOption": "Enter custom M.3 room...",
+      "classroomM3CustomPlaceholder": "e.g., ม.3.1 or M.3.1",
+      "classroomLabel": "M.6 Classroom",
+      "classroomPlaceholder": "Select M.6 room (optional)",
+      "classroomCustomOption": "Enter custom M.6 room...",
+      "classroomCustomPlaceholder": "e.g., ม.6.1 or M.6.1",
+      "prefixThLabel": "Title / Prefix (Thai)",
+      "prefixThPlaceholder": "e.g., นาย, นางสาว",
+      "prefixEnLabel": "Title / Prefix (English — Optional)",
+      "prefixEnPlaceholder": "e.g., Mr., Ms.",
+      "firstNameThLabel": "First Name (Thai) *",
+      "firstNameEnLabel": "First Name (English — Optional)",
+      "lastNameThLabel": "Last Name (Thai) *",
+      "lastNameEnLabel": "Last Name (English — Optional)",
+      "nicknameThLabel": "Nickname (Thai — Optional)",
+      "nicknameEnLabel": "Nickname (English — Optional)"
+    },
+    "sectionPhotos": {
+      "heading": "2. Profile Photos (Optional)",
+      "subtitle": "Upload your school-era portrait and a recent photo to be displayed side by side.",
+      "photoThenLabel": "Then (School Era)",
+      "photoNowLabel": "Now (Recent Photo)",
+      "photoRatioHint": "Recommended 3:4"
+    },
+    "sectionVerification": {
+      "heading": "3. Identity Verification (Admins Only)",
+      "privacyNote": "Your Student ID, phone number, and email are stored strictly in a private admin-only collection and are NEVER shown publicly. Please provide at least one contact method for verification.",
+      "studentIdLabel": "Student ID (if remembered)",
+      "studentIdPlaceholder": "e.g., 64012",
+      "phoneLabel": "Phone Number",
+      "phonePlaceholder": "e.g., 08x-xxx-xxxx",
+      "emailLabel": "Verification Email",
+      "emailPlaceholder": "example@email.com"
+    },
+    "sectionContacts": {
+      "heading": "4. Public Social Channels (Opt-In Only)",
+      "publishContactsLabel": "I consent to displaying my social media contacts on my public profile",
+      "withheldHint": "If unchecked, no social links or handles will be stored or displayed publicly.",
+      "instagramLabel": "Instagram (handle or URL)",
+      "facebookLabel": "Facebook (username or URL)",
+      "lineLabel": "LINE ID or link",
+      "tiktokLabel": "TikTok (handle or URL)",
+      "handleHint": "Domains and handle formats are validated automatically for security."
+    },
+    "sectionConsent": {
+      "heading": "5. Privacy Consent (PDPA)",
+      "publishProfileLabel": "I consent to the Student Union of Demonstration School, University of Phayao storing, reviewing, and publishing my name, cohort, classroom, and attached photos in the public Alumni Directory. I may request edits, removal, or withdraw consent at any time.",
+      "guardianConsentLabel": "For applicants under 20 years of age: Parent/legal guardian consent has been obtained."
+    },
+    "submitBtn": "Submit for Review",
+    "submitting": "Submitting profile...",
+    "backToDirectory": "← Back to Alumni Directory",
+    "goToRequest": "Need to update or remove an existing profile? Submit a request",
+    "errors": {
+      "cohortRequired": "Please select your graduating cohort.",
+      "classroomRequired": "Please provide at least one classroom (M.3 or M.6).",
+      "firstNameRequired": "Please enter your Thai first name.",
+      "lastNameRequired": "Please enter your Thai last name.",
+      "invalidEmail": "Please enter a valid email address.",
+      "verificationRequired": "Please provide at least one verification detail (Student ID, phone, or email).",
+      "invalidContactUrl": "Please enter a valid handle or official platform URL.",
+      "publishProfileRequired": "Please accept the public profile consent checkbox to proceed.",
+      "rateLimited": "Please wait 1 minute before submitting another profile.",
+      "submitFailed": "Could not submit your profile right now. Please try again."
+    },
+    "success": {
+      "title": "Submission Received",
+      "desc": "Your profile is currently pending administrator review and will appear publicly once approved.",
+      "refCodeLabel": "Reference Code",
+      "copyRefCode": "Copy Reference Code",
+      "copiedRefCode": "Copied ✓",
+      "pendingNotice": "Save this reference code for future edit or removal requests.",
+      "submitAnother": "Submit Another Profile",
+      "backToDirectory": "Back to Alumni Directory",
+      "requestLink": "Request Edit / Withdraw Consent"
+    }
+  },
+  "alumniRequest": {
+    "eyebrowEn": "PRIVACY & CORRECTION REQUEST",
+    "eyebrowTh": "DATA & CONSENT REQUEST",
+    "title": "Request Edit, Removal, or Consent Withdrawal",
+    "subtitle": "Alumni may request profile updates, hide public contact channels, permanently delete their record, or report missing records at any time.",
+    "slaBanner": "The Student Union will review and process your request within {{days}} business days.",
+    "targetPreviewLabel": "Referenced Profile:",
+    "loadingTarget": "Looking up profile details...",
+    "types": {
+      "edit": {
+        "label": "Update Details / Photos",
+        "desc": "Correct name, title, classroom, photos, or social channels"
+      },
+      "remove": {
+        "label": "Remove Profile Permanently",
+        "desc": "Permanently delete your alumni record and photos from the directory"
+      },
+      "withdraw_consent": {
+        "label": "Withdraw Consent / Unpublish",
+        "desc": "Immediately suspend public visibility or hide social contact channels"
+      },
+      "add_missing": {
+        "label": "Report Missing Cohort / Record",
+        "desc": "Notify admins of a cohort or alumnus not yet listed"
+      }
+    },
+    "fields": {
+      "requestTypeLabel": "Request Type *",
+      "cohortNumberLabel": "Cohort Number (Optional)",
+      "cohortNumberPlaceholder": "e.g., 12",
+      "targetAlumniIdLabel": "Referenced Profile ID (Optional)",
+      "targetAlumniIdHint": "Auto-filled when opened from a profile page",
+      "requesterNameLabel": "Requester Full Name *",
+      "requesterNamePlaceholder": "e.g., Kittiphop Saengchan",
+      "requesterContactLabel": "Return Contact (Email, Phone, or LINE) *",
+      "requesterContactPlaceholder": "So administrators can verify ownership and follow up",
+      "detailsLabel": "Request Details *",
+      "detailsPlaceholder": "Describe the requested changes, reason, or reference code (AL-XXXX) if known..."
+    },
+    "submitBtn": "Submit Request",
+    "submitting": "Submitting request...",
+    "backToDirectory": "← Back to Alumni Directory",
+    "errors": {
+      "requesterNameRequired": "Please enter your full name.",
+      "requesterContactRequired": "Please enter a return contact for identity verification.",
+      "detailsMinLength": "Please provide details of at least 10 characters.",
+      "rateLimited": "Please wait 1 minute before submitting another request.",
+      "submitFailed": "Could not save your request. Please try again."
+    },
+    "success": {
+      "title": "Request Submitted Successfully",
+      "desc": "Administrators will review your request and follow up within {{days}} business days.",
+      "refCodeLabel": "Request Reference Code",
+      "copyRefCode": "Copy Reference Code",
+      "copiedRefCode": "Copied ✓",
+      "backToDirectory": "Back to Alumni Directory"
     }
   }
 }

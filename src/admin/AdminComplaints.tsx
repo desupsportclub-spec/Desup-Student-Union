@@ -442,7 +442,7 @@ export const AdminComplaints: React.FC = () => {
             {privateAttachments?.images && privateAttachments.images.length > 0 && (
               <div className="space-y-2 pt-2 border-t border-gold-border/15">
                 <span className="text-xs font-semibold text-accent block">
-                  รูปถ่ายแนบประกอบ (ข้อมูลลับเฉพาะผู้ดูแล):
+                  รูปถ่ายแนบประกอบ:
                 </span>
                 <div className="flex gap-4">
                   {privateAttachments.images.map((img, idx) => (
@@ -463,7 +463,7 @@ export const AdminComplaints: React.FC = () => {
             {/* Submitter Contact Info (Private contact) */}
             <div className="space-y-2 pt-2 border-t border-gold-border/15">
               <span className="text-xs font-semibold text-accent block">
-                ข้อมูลผู้ส่งเรื่อง (ข้อมูลลับเฉพาะผู้ดูแล):
+                ข้อมูลผู้ส่งเรื่อง:
               </span>
               {activeComplaint.anonymous ? (
                 <p className="text-xs text-text-muted italic">ผู้ส่งเลือกส่งแบบ "ไม่ระบุตัวตน"</p>
@@ -481,7 +481,7 @@ export const AdminComplaints: React.FC = () => {
             {/* Public Replies Section */}
             <div className="space-y-3 pt-2 border-t border-gold-border/15">
               <span className="text-xs font-semibold text-accent block">
-                ข้อความตอบกลับสาธารณะ (ผู้ส่งจะเห็นผ่านหน้ารหัสติดตาม):
+                ข้อความตอบกลับ:
               </span>
 
               {activeComplaint.publicReplies && activeComplaint.publicReplies.length > 0 ? (

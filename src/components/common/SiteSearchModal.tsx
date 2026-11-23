@@ -17,20 +17,22 @@ import {
   Compass,
   ArrowRight,
 } from '@phosphor-icons/react';
-import { NewsItem, EventItem, DownloadItem, PersonItem } from '../../types';
+import { NewsItem, EventItem, DownloadItem, PersonItem, Cohort } from '../../types';
 import {
   getCachedNewsSync,
   getCachedEventsSync,
   getCachedDownloadsSync,
   getCachedPeopleSync,
+  getCachedCohortsSync,
   loadPublishedNews,
   loadPublishedEvents,
   loadDownloads,
   loadPeopleList,
+  loadPublishedCohorts,
 } from '../../lib/publicDataService';
 import { useLanguage } from '../../context/LanguageContext';
-import { pickL10n } from '../../lib/l10n';
-import { formatThaiDate } from '../../lib/format';
+import { pickL10n, pick } from '../../lib/l10n';
+import { formatAcademicYear, formatThaiDate } from '../../lib/format';
 
 interface SiteSearchModalProps {
   open: boolean;
@@ -39,7 +41,7 @@ interface SiteSearchModalProps {
 
 interface SearchResultItem {
   id: string;
-  group: 'page' | 'news' | 'event' | 'download' | 'person';
+  group: 'page' | 'news' | 'event' | 'download' | 'person' | 'cohort';
   title: string;
   subtitle?: string;
   to: string;
@@ -58,6 +60,7 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
   const [events, setEvents] = useState<EventItem[]>(() => getCachedEventsSync() || []);
   const [downloads, setDownloads] = useState<DownloadItem[]>(() => getCachedDownloadsSync() || []);
   const [people, setPeople] = useState<PersonItem[]>(() => getCachedPeopleSync() || []);
+  const [cohorts, setCohorts] = useState<Cohort[]>(() => getCachedCohortsSync() || []);
   const [loadingData, setLoadingData] = useState(false);
 
   // โหลดข้อมูลจริงทั้งหมดเมื่อเปิดหน้าต่างค้นหา (ใช้แคชทันทีหากมีอยู่แล้ว)
@@ -69,7 +72,8 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
       Boolean(getCachedNewsSync()) &&
       Boolean(getCachedEventsSync()) &&
       Boolean(getCachedDownloadsSync()) &&
-      Boolean(getCachedPeopleSync());
+      Boolean(getCachedPeopleSync()) &&
+      Boolean(getCachedCohortsSync());
 
     if (!hasAllCached) setLoadingData(true);
 
@@ -85,6 +89,9 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
       }),
       loadPeopleList((items) => {
         if (active) setPeople(items);
+      }),
+      loadPublishedCohorts((items) => {
+        if (active) setCohorts(items);
       }),
     ]).finally(() => {
       if (active) setLoadingData(false);
@@ -171,6 +178,14 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
         subtitle: t('nav.about'),
         to: '/about/hall',
         keywords: 'ทำเนียบนายก นายกองค์การนักเรียน ประวัติ hall of presidents',
+      },
+      {
+        id: 'page-alumni',
+        group: 'page',
+        title: t('nav.alumni'),
+        subtitle: t('search.pageHints.alumni'),
+        to: '/alumni',
+        keywords: 'ทำเนียบรุ่น ศิษย์เก่า รุ่น จบการศึกษา alumni directory cohort graduate',
       },
       {
         id: 'page-emblem',
@@ -278,8 +293,23 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
       });
     });
 
+    cohorts.forEach((c) => {
+      if (!c.id) return;
+      const cohortName = pick(c.name, lang).text;
+      const gradDisplay = formatAcademicYear(c.graduationYearTH, lang);
+      const yearAD = formatAcademicYear(c.graduationYearTH, 'en');
+      items.push({
+        id: `cohort-${c.id}`,
+        group: 'cohort',
+        title: `${t('alumni.cohortWithNumber', { number: c.number })} · ${cohortName}`,
+        subtitle: t('alumni.graduatedYearPrefix', { year: gradDisplay }),
+        to: `/alumni/${c.id}`,
+        keywords: `รุ่น ${c.number} ${c.name.th} ${c.name.en || ''} ${c.graduationYearTH} ${yearAD} alumni cohort`,
+      });
+    });
+
     return items;
-  }, [staticPages, news, events, downloads, people, lang]);
+  }, [staticPages, news, events, downloads, people, cohorts, lang, t]);
 
   const trimmedQuery = queryText.trim().toLowerCase();
 
@@ -340,6 +370,8 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
         return { label: t('search.groups.download'), Icon: FileArrowDown };
       case 'person':
         return { label: t('search.groups.person'), Icon: Users };
+      case 'cohort':
+        return { label: t('search.groups.cohort'), Icon: Users };
       default:
         return { label: t('search.groups.page'), Icon: Compass };
     }

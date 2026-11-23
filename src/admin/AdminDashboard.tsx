@@ -11,10 +11,12 @@ import { ComplaintItem } from '../types';
 import { formatNumber, formatThaiDate } from '../lib/format';
 import { ComplaintStatusBadge } from '../components/common/StatusBadge';
 import { useAdminAuth } from './AdminAuthContext';
+import { usePendingAlumniAlerts } from './AlumniAlertsContext';
 import { computeComplaintStats, syncComplaintStatsToSettings } from '../lib/complaintStatsSync';
 
 export const AdminDashboard: React.FC = () => {
   const { role: _role } = useAdminAuth();
+  const { pendingAlumniCount, pendingRequestCount, totalPendingCount } = usePendingAlumniAlerts();
   const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
   const [newsCount, setNewsCount] = useState(0);
   const [eventsCount, setEventsCount] = useState(0);
@@ -74,12 +76,18 @@ export const AdminDashboard: React.FC = () => {
         </div>
 
         {/* Quick Link to site */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Link
             to="/admin/news"
             className="px-4 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors"
           >
             + เขียนข่าวใหม่
+          </Link>
+          <Link
+            to="/admin/alumni-inbox"
+            className="px-4 py-2 bg-surface-elevated border border-gold-border/30 text-heading text-xs font-medium rounded-sm hover:border-gold transition-colors"
+          >
+            กล่องรับศิษย์เก่า ({totalPendingCount})
           </Link>
           <Link
             to="/admin/complaints"
@@ -91,7 +99,7 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* Metric Cards Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-surface-elevated border border-gold-border/20 p-5 rounded-sm shadow-editorial-sm">
           <span className="text-[11px] text-gold-text font-semibold uppercase tracking-wider">
             เรื่องร้องเรียนรอดำเนินการ
@@ -103,6 +111,21 @@ export const AdminDashboard: React.FC = () => {
             จากทั้งหมด {complaints.length} เรื่อง
           </p>
         </div>
+
+        <Link
+          to="/admin/alumni-inbox"
+          className="bg-surface-elevated border border-gold-border/25 hover:border-gold p-5 rounded-sm shadow-editorial-sm transition-colors block"
+        >
+          <span className="text-[11px] text-gold-text font-semibold uppercase tracking-wider">
+            ศิษย์เก่า / คำร้องรอตรวจ
+          </span>
+          <div className="font-serif text-3xl font-bold text-warning mt-2">
+            {totalPendingCount}
+          </div>
+          <p className="text-[10px] text-text-muted mt-1">
+            ส่งข้อมูล {pendingAlumniCount} · คำร้อง PDPA {pendingRequestCount}
+          </p>
+        </Link>
 
         <div className="bg-surface-elevated border border-gold-border/20 p-5 rounded-sm shadow-editorial-sm">
           <span className="text-[11px] text-gold-text font-semibold uppercase tracking-wider">
@@ -128,7 +151,7 @@ export const AdminDashboard: React.FC = () => {
           </p>
         </div>
 
-        <div className="bg-surface-elevated border border-gold-border/20 p-5 rounded-sm shadow-editorial-sm">
+        <div className="bg-surface-elevated border border-gold-border/20 p-5 rounded-sm shadow-editorial-sm col-span-2 lg:col-span-1">
           <span className="text-[11px] text-gold-text font-semibold uppercase tracking-wider">
             ผู้เข้าชมเว็บไซต์
           </span>

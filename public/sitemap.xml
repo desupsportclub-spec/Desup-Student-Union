@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>/</loc></url>
+  <url><loc>/en</loc></url>
+  <url><loc>/news</loc></url>
+  <url><loc>/en/news</loc></url>
+  <url><loc>/calendar</loc></url>
+  <url><loc>/en/calendar</loc></url>
+  <url><loc>/downloads</loc></url>
+  <url><loc>/en/downloads</loc></url>
+  <url><loc>/about/emblem</loc></url>
+  <url><loc>/en/about/emblem</loc></url>
+  <url><loc>/about/authority</loc></url>
+  <url><loc>/en/about/authority</loc></url>
+  <url><loc>/about/board</loc></url>
+  <url><loc>/en/about/board</loc></url>
+  <url><loc>/about/advisors</loc></url>
+  <url><loc>/en/about/advisors</loc></url>
+  <url><loc>/about/hall</loc></url>
+  <url><loc>/en/about/hall</loc></url>
+  <url><loc>/alumni</loc></url>
+  <url><loc>/en/alumni</loc></url>
+  <url><loc>/complaint</loc></url>
+  <url><loc>/en/complaint</loc></url>
+  <url><loc>/track</loc></url>
+  <url><loc>/en/track</loc></url>
+  <url><loc>/contact</loc></url>
+  <url><loc>/en/contact</loc></url>
+</urlset>

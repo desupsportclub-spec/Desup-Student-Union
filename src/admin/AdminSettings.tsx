@@ -13,6 +13,7 @@ import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal'
 import { SpeakerHigh, SpeakerSlash } from '@phosphor-icons/react';
 import { playAlert } from '../lib/alertSound';
 import { usePendingComplaints } from './ComplaintAlertsContext';
+import { seedSampleAlumniData } from '../lib/alumniSeed';
 
 const DEFAULT_HEADLINE = '"พวกเราพร้อมเป็นตัวแทนและรับฟังทุกเสียงของเพื่อนนักเรียนสาธิต มพ."';
 const DEFAULT_MESSAGE =
@@ -54,6 +55,7 @@ export const AdminSettings: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [seedingAlumni, setSeedingAlumni] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [inlineSavedNotice, setInlineSavedNotice] = useState<string | null>(null);
   const [successModalTitle, setSuccessModalTitle] = useState('');
@@ -716,6 +718,38 @@ export const AdminSettings: React.FC = () => {
         {soundTestNote && (
           <p className="text-xs text-accent font-medium">{soundTestNote}</p>
         )}
+      </div>
+
+      {/* Part 6: Seed Sample Alumni Directory Data */}
+      <div className="bg-surface-elevated p-6 border border-gold-border/20 rounded-sm shadow-editorial-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-base font-semibold text-heading">
+            ข้อมูลตัวอย่างทำเนียบรุ่น (Demo Seed)
+          </h2>
+          <p className="text-xs text-text-muted mt-0.5">
+            สร้างรุ่นตัวอย่าง 3 รุ่น พร้อมรายชื่อศิษย์เก่าสมมติรุ่นละ 12 คน (36 คน) เพื่อทดสอบหน้าทำเนียบรุ่นสาธารณะ
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={seedingAlumni}
+          onClick={async () => {
+            setErrorMsg(null);
+            setSeedingAlumni(true);
+            try {
+              const res = await seedSampleAlumniData();
+              setSuccessModalTitle(`เติมข้อมูลตัวอย่างทำเนียบรุ่นแล้ว (${res.cohorts} รุ่น · ${res.alumni} คน)`);
+            } catch (err) {
+              console.error('Seed sample alumni failed:', err);
+              setErrorMsg('ไม่สามารถเติมข้อมูลตัวอย่างได้ กรุณาตรวจสอบสิทธิ์ผู้ดูแลและกฎ Firestore');
+            } finally {
+              setSeedingAlumni(false);
+            }
+          }}
+          className="px-4 py-2 border border-gold text-heading hover:bg-brand hover:text-brand-contrast text-xs font-medium rounded-sm transition-colors shrink-0 disabled:opacity-50"
+        >
+          {seedingAlumni ? 'กำลังเติมข้อมูล...' : 'เติมข้อมูลตัวอย่าง'}
+        </button>
       </div>
 
       {/* Save Button */}

@@ -4,12 +4,27 @@
  */
 
 import { SupportedLang } from '../i18n';
+import type { L10n } from '../types';
 
 export interface L10nTextResult {
   /** ข้อความที่เลือกมาแสดงผลตามภาษาปัจจุบัน */
   text: string;
   /** เป็นการแสดงผลสำรองจากอีกภาษาหนึ่งหรือไม่ (เช่น ผู้ใช้เปิด EN แต่ยังไม่มีคำแปล EN จึงแสดง TH แทน) */
   isFallback: boolean;
+}
+
+/**
+ * เลือกข้อความจากออบเจ็กต์ L10n { th, en? } หรือสตริงธรรมดา
+ */
+export function pick(
+  value?: L10n | string | null,
+  lang: SupportedLang = 'th'
+): L10nTextResult {
+  if (!value) return { text: '', isFallback: false };
+  if (typeof value === 'string') {
+    return { text: value.trim(), isFallback: false };
+  }
+  return pickL10n(value.th, value.en, lang);
 }
 
 /**

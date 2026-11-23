@@ -226,5 +226,153 @@ service cloud.firestore {
                        request.resource.data.message is string;
       allow read, update, delete: if isAdmin();
     }
+
+    // Cohorts (Alumni Directory)
+    match /cohorts/{id} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    function isValidDocId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidL10nOptionalMap(m, maxLen) {
+      return m is map
+        && m.keys().hasOnly(['th', 'en'])
+        && (!('th' in m) || (m.th is string && m.th.size() <= maxLen))
+        && (!('en' in m) || (m.en is string && m.en.size() <= maxLen));
+    }
+
+    function isValidL10nRequiredThMap(m, maxLen) {
+      return m is map
+        && m.keys().hasAll(['th'])
+        && m.keys().hasOnly(['th', 'en'])
+        && m.th is string && m.th.size() >= 1 && m.th.size() <= maxLen
+        && (!('en' in m) || (m.en is string && m.en.size() <= maxLen));
+    }
+
+    function isValidAlumniPhotoAsset(photo) {
+      return photo is map
+        && photo.keys().hasAll(['url', 'alt'])
+        && photo.keys().hasOnly(['url', 'alt', 'width', 'height'])
+        && photo.url is string && photo.url.size() >= 1 && photo.url.size() <= 2000000
+        && photo.alt is string && photo.alt.size() <= 300
+        && (!('width' in photo) || photo.width is number)
+        && (!('height' in photo) || photo.height is number);
+    }
+
+    function isValidAlumniContactsMap(contacts, publishContacts) {
+      return contacts is map
+        && contacts.keys().hasOnly(['instagram', 'facebook', 'line', 'tiktok'])
+        && (!('instagram' in contacts) || (contacts.instagram is string && contacts.instagram.size() <= 250))
+        && (!('facebook' in contacts) || (contacts.facebook is string && contacts.facebook.size() <= 250))
+        && (!('line' in contacts) || (contacts.line is string && contacts.line.size() <= 250))
+        && (!('tiktok' in contacts) || (contacts.tiktok is string && contacts.tiktok.size() <= 250))
+        && (
+          (publishContacts == false && contacts.size() == 0) ||
+          (publishContacts == true && contacts.size() <= 4)
+        );
+    }
+
+    function isValidAlumniPublicCreate() {
+      let data = request.resource.data;
+      return data.keys().hasAll([
+          'cohortId', 'classroom', 'prefix', 'firstName', 'lastName',
+          'contacts', 'consent', 'status', 'published', 'submittedBy',
+          'referenceCode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cohortId', 'classroom', 'classroomM3', 'prefix', 'firstName', 'lastName',
+          'nickname', 'photoThen', 'photoNow', 'contacts', 'consent',
+          'status', 'published', 'submittedBy', 'referenceCode', 'createdAt', 'updatedAt'
+        ])
+        && data.status == 'pending'
+        && data.published == false
+        && data.submittedBy == 'alumni'
+        && data.cohortId is string && data.cohortId.size() >= 1 && data.cohortId.size() <= 128
+        && exists(/databases/$(database)/documents/cohorts/$(data.cohortId))
+        && get(/databases/$(database)/documents/cohorts/$(data.cohortId)).data.published == true
+        && data.classroom is string && data.classroom.size() >= 1 && data.classroom.size() <= 40
+        && (!('classroomM3' in data) || (data.classroomM3 is string && data.classroomM3.size() <= 40))
+        && isValidL10nOptionalMap(data.prefix, 40)
+        && isValidL10nRequiredThMap(data.firstName, 100)
+        && isValidL10nRequiredThMap(data.lastName, 100)
+        && (!('nickname' in data) || isValidL10nOptionalMap(data.nickname, 60))
+        && (!('photoThen' in data) || isValidAlumniPhotoAsset(data.photoThen))
+        && (!('photoNow' in data) || isValidAlumniPhotoAsset(data.photoNow))
+        && data.consent is map
+        && data.consent.keys().hasAll(['publishProfile', 'publishContacts', 'basis', 'consentedAt'])
+        && data.consent.keys().hasOnly(['publishProfile', 'publishContacts', 'guardianConsent', 'basis', 'consentedAt'])
+        && data.consent.publishProfile == true
+        && data.consent.publishContacts is bool
+        && (!('guardianConsent' in data.consent) || data.consent.guardianConsent is bool)
+        && data.consent.basis == 'self'
+        && data.consent.consentedAt is string && data.consent.consentedAt.size() <= 40
+        && isValidAlumniContactsMap(data.contacts, data.consent.publishContacts)
+        && data.referenceCode is string && data.referenceCode.size() >= 5 && data.referenceCode.size() <= 32
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidAlumniPrivateCreate(alumniId) {
+      let data = request.resource.data;
+      return isValidDocId(alumniId)
+        && data.keys().hasAll(['alumniId', 'submittedAt'])
+        && data.keys().hasOnly(['alumniId', 'studentId', 'phone', 'email', 'submittedAt'])
+        && data.alumniId == alumniId
+        && data.submittedAt is string && data.submittedAt.size() <= 40
+        && (!('studentId' in data) || (data.studentId is string && data.studentId.size() <= 40))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (('studentId' in data) || ('phone' in data) || ('email' in data));
+    }
+
+    function isValidAlumniRequestCreate(id) {
+      let data = request.resource.data;
+      return isValidDocId(id)
+        && data.keys().hasAll([
+          'referenceCode', 'type', 'requesterName', 'requesterContact',
+          'details', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceCode', 'type', 'targetAlumniId', 'cohortNumber',
+          'requesterName', 'requesterContact', 'details', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.status == 'pending'
+        && data.type in ['edit', 'remove', 'withdraw_consent', 'add_missing']
+        && data.referenceCode is string && data.referenceCode.size() >= 5 && data.referenceCode.size() <= 32
+        && data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 150
+        && data.requesterContact is string && data.requesterContact.size() >= 4 && data.requesterContact.size() <= 150
+        && data.details is string && data.details.size() >= 10 && data.details.size() <= 3000
+        && (!('targetAlumniId' in data) || (data.targetAlumniId is string && data.targetAlumniId.size() <= 128))
+        && (!('cohortNumber' in data) || (data.cohortNumber is int && data.cohortNumber >= 1 && data.cohortNumber <= 999))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    // Alumni (Public profiles strictly gated by published, approved, and publishProfile consent)
+    match /alumni/{id} {
+      allow read: if (
+        resource.data.published == true &&
+        resource.data.status == 'approved' &&
+        resource.data.consent.publishProfile == true
+      ) || isAdmin();
+      allow create: if isAdmin() || (isValidDocId(id) && isValidAlumniPublicCreate());
+      allow update, delete: if isAdmin();
+    }
+
+    // Alumni Private Verification Data (Strict PII Isolation — Admin only read/update/delete)
+    match /alumni_private/{alumniId} {
+      allow create: if isValidAlumniPrivateCreate(alumniId);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Alumni Data Requests (Edit / Removal / Consent Withdrawal / Missing Entry)
+    match /alumni_requests/{id} {
+      allow create: if isValidAlumniRequestCreate(id);
+      allow read, update, delete: if isAdmin();
+    }
   }
 }

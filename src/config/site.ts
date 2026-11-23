@@ -185,3 +185,6 @@ export function resolveRegulationSubType(
   if (title.includes('ประกาศ') || title.includes('announcement') || title.includes('notice')) return 'announcement';
   return null;
 }
+
+export const ALUMNI_REQUEST_SLA_DAYS = 7;
+
