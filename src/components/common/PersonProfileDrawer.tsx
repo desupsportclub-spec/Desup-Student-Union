@@ -247,6 +247,11 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     return [...profile.achievements].sort((a, b) => (b.yearTH || 0) - (a.yearTH || 0));
   }, [profile?.achievements]);
 
+  const galleryPhotos = useMemo(() => {
+    if (!profile?.galleryPhotos || profile.galleryPhotos.length === 0) return [];
+    return profile.galleryPhotos.filter((p) => Boolean(p?.url)).slice(0, 5);
+  }, [profile?.galleryPhotos]);
+
   const adviseOnItems = useMemo(() => {
     if (!profile?.adviseOn) return [];
     return profile.adviseOn
@@ -464,8 +469,8 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
           </section>
         )}
 
-        {/* 3. About (Bio + Quote) */}
-        {(bioRes.text || activeQuote.text) && (
+        {/* 3. About (Bio + Quote + Profile Gallery) */}
+        {(bioRes.text || activeQuote.text || galleryPhotos.length > 0) && (
           <section className="person-profile-print-section space-y-3">
             <h2 className="text-xs uppercase tracking-[0.18em] font-semibold text-gold-text">
               {t('personProfile.sections.about')}
@@ -481,6 +486,39 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
               <blockquote className="border-l-2 border-gold pl-4 py-1 text-sm italic text-heading/90 font-serif leading-relaxed bg-brand-soft/25 pr-3 rounded-r-sm">
                 “{activeQuote.text}”
               </blockquote>
+            )}
+
+            {galleryPhotos.length > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 pt-1.5">
+                {galleryPhotos.map((photoItem, pIdx) => {
+                  const galleryTitle = nameRes.text || t('personProfile.sections.about');
+                  return (
+                    <button
+                      key={`profile-gallery-${pIdx}`}
+                      type="button"
+                      onClick={() =>
+                        setLightbox({
+                          title: galleryTitle,
+                          photos: galleryPhotos,
+                          index: pIdx,
+                        })
+                      }
+                      aria-label={t('personProfile.viewPhotoAria', {
+                        title: galleryTitle,
+                        index: pIdx + 1,
+                      })}
+                      className="group relative aspect-[4/3] rounded-sm overflow-hidden border border-gold-border/30 hover:border-gold bg-bg-alt transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                    >
+                      <OptimizedImage
+                        asset={photoItem}
+                        alt={photoItem.alt || `${galleryTitle} (${pIdx + 1})`}
+                        targetWidth={360}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </section>
         )}
@@ -576,9 +614,6 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
                 const yearStr = ach.yearTH
                   ? formatAcademicYear(String(ach.yearTH), lang)
                   : '';
-                const achPhotos = (ach.photos || [])
-                  .filter((p) => Boolean(p?.url))
-                  .slice(0, 5);
 
                 return (
                   <li
@@ -614,35 +649,6 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
                         <p className="text-xs text-text-muted leading-relaxed pt-0.5">
                           {noteRes.text}
                         </p>
-                      )}
-                      {achPhotos.length > 0 && (
-                        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-2.5">
-                          {achPhotos.map((photoItem, pIdx) => (
-                            <button
-                              key={`${ach.id || idx}-photo-${pIdx}`}
-                              type="button"
-                              onClick={() =>
-                                setLightbox({
-                                  title: titleRes.text,
-                                  photos: achPhotos,
-                                  index: pIdx,
-                                })
-                              }
-                              aria-label={t('personProfile.viewPhotoAria', {
-                                title: titleRes.text,
-                                index: pIdx + 1,
-                              })}
-                              className="group relative aspect-[4/3] rounded-sm overflow-hidden border border-gold-border/30 hover:border-gold bg-bg-alt transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
-                            >
-                              <OptimizedImage
-                                asset={photoItem}
-                                alt={photoItem.alt || `${titleRes.text} (${pIdx + 1})`}
-                                targetWidth={360}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                              />
-                            </button>
-                          ))}
-                        </div>
                       )}
                     </div>
                   </li>

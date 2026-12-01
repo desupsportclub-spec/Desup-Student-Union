@@ -974,7 +974,7 @@
     "linkCopied": "Copied",
     "printProfile": "Print Profile",
     "previewModeBanner": "Admin Preview Mode (unpublished or draft visibility)",
-    "viewPhotoAria": "View photo for {{title}} (image {{index}})",
+    "viewPhotoAria": "View profile photo: {{title}} (image {{index}})",
     "photoCounter": "Photo {{current}} of {{total}}",
     "prevPhoto": "Previous photo",
     "nextPhoto": "Next photo",

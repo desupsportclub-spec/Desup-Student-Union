@@ -148,14 +148,12 @@ export interface Achievement {
   yearTH: number;
   level?: ProfileLevel;
   note?: L10n;
-  photoIds?: string[];
-  photos?: ImageAsset[];
 }
 
 export interface PersonProfileMedia {
   id?: string;
   personId: string;
-  achievementId: string;
+  achievementId?: string;
   photo: ImageAsset;
   order: number;
   updatedAt: Timestamp | string;
@@ -173,6 +171,8 @@ export interface PersonProfile {
   bio?: L10n;
   quote?: L10n;
   sinceYearTH?: number;
+  galleryPhotoIds?: string[];
+  galleryPhotos?: ImageAsset[];
   career: CareerEntry[];
   achievements: Achievement[];
   adviseOn: L10n[];

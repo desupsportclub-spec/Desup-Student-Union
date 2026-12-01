@@ -70,9 +70,9 @@ interface CareerFormItem {
   highlightsEn: string;
 }
 
-const MAX_ACHIEVEMENT_PHOTOS = 5;
+const MAX_PROFILE_GALLERY_PHOTOS = 5;
 
-interface AchievementPhotoItem {
+interface ProfileGalleryPhotoItem {
   mediaId: string;
   asset: ImageAsset;
 }
@@ -85,7 +85,6 @@ interface AchievementFormItem {
   level: ProfileLevel;
   noteTh: string;
   noteEn: string;
-  photos: AchievementPhotoItem[];
 }
 
 const ACHIEVEMENT_LEVEL_OPTIONS: { id: ProfileLevel; label: string }[] = [
@@ -156,46 +155,15 @@ function careerToFormItem(entry: CareerEntry): CareerFormItem {
   };
 }
 
-function achievementToFormItem(
-  ach: Achievement,
-  mediaMap?: Map<string, PersonProfileMedia>
-): AchievementFormItem {
-  const achId = ach.id || createLocalEntryId('ach');
-  const photos: AchievementPhotoItem[] = [];
-  const seen = new Set<string>();
-
-  if (Array.isArray(ach.photoIds) && mediaMap) {
-    for (const mId of ach.photoIds) {
-      if (photos.length >= MAX_ACHIEVEMENT_PHOTOS) break;
-      const docItem = mediaMap.get(mId);
-      if (docItem?.photo?.url && !seen.has(mId)) {
-        seen.add(mId);
-        photos.push({ mediaId: mId, asset: docItem.photo });
-      }
-    }
-  }
-
-  if (photos.length === 0 && mediaMap) {
-    const matched = Array.from(mediaMap.values())
-      .filter((m) => m.achievementId === achId && Boolean(m.photo?.url) && Boolean(m.id))
-      .sort((a, b) => (a.order || 0) - (b.order || 0));
-    for (const m of matched.slice(0, MAX_ACHIEVEMENT_PHOTOS)) {
-      if (m.id && !seen.has(m.id)) {
-        seen.add(m.id);
-        photos.push({ mediaId: m.id, asset: m.photo });
-      }
-    }
-  }
-
+function achievementToFormItem(ach: Achievement): AchievementFormItem {
   return {
-    id: achId,
+    id: ach.id || createLocalEntryId('ach'),
     titleTh: ach.title?.th || '',
     titleEn: ach.title?.en || '',
     yearTH: String(ach.yearTH || ''),
     level: ach.level || 'school',
     noteTh: ach.note?.th || '',
     noteEn: ach.note?.en || '',
-    photos,
   };
 }
 
@@ -262,14 +230,15 @@ export const AdminPeople: React.FC = () => {
   const [contactsDraft, setContactsDraft] = useState<AlumniContacts>({});
   const [showProfilePreview, setShowProfilePreview] = useState(false);
 
+  const [galleryPhotosDraft, setGalleryPhotosDraft] = useState<ProfileGalleryPhotoItem[]>([]);
+
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [uploadingAchState, setUploadingAchState] = useState<{
-    achId: string;
+  const [uploadingGalleryState, setUploadingGalleryState] = useState<{
     current: number;
     total: number;
   } | null>(null);
-  const [achPhotoErrors, setAchPhotoErrors] = useState<Record<string, string>>({});
+  const [galleryPhotoError, setGalleryPhotoError] = useState<string | null>(null);
   const profileFetchSeqRef = useRef(0);
   const loadedMediaIdsRef = useRef<string[]>([]);
 
@@ -288,6 +257,7 @@ export const AdminPeople: React.FC = () => {
     setBioEn('');
     setProfileQuoteTh('');
     setProfileQuoteEn('');
+    setGalleryPhotosDraft([]);
     setCareerDraft([]);
     setAchievementsDraft([]);
     setAdviseOnDraft([]);
@@ -298,8 +268,8 @@ export const AdminPeople: React.FC = () => {
     setNewSkillEn('');
     setContactsDraft({});
     setShowProfilePreview(false);
-    setUploadingAchState(null);
-    setAchPhotoErrors({});
+    setUploadingGalleryState(null);
+    setGalleryPhotoError(null);
     loadedMediaIdsRef.current = [];
   };
 
@@ -435,10 +405,35 @@ export const AdminPeople: React.FC = () => {
             Array.isArray(data.career) ? data.career.map(careerToFormItem) : []
           );
           setAchievementsDraft(
-            Array.isArray(data.achievements)
-              ? data.achievements.map((ach) => achievementToFormItem(ach, mediaMap))
-              : []
+            Array.isArray(data.achievements) ? data.achievements.map(achievementToFormItem) : []
           );
+
+          const hydratedGallery: ProfileGalleryPhotoItem[] = [];
+          const seenGallery = new Set<string>();
+          if (Array.isArray(data.galleryPhotoIds)) {
+            for (const mId of data.galleryPhotoIds) {
+              if (hydratedGallery.length >= MAX_PROFILE_GALLERY_PHOTOS) break;
+              const docItem = mediaMap.get(mId);
+              if (docItem?.photo?.url && !seenGallery.has(mId)) {
+                seenGallery.add(mId);
+                hydratedGallery.push({ mediaId: mId, asset: docItem.photo });
+              }
+            }
+          }
+          if (hydratedGallery.length === 0 && mediaMap.size > 0) {
+            const orderedFallback = Array.from(mediaMap.values())
+              .filter((m) => Boolean(m.photo?.url) && Boolean(m.id))
+              .sort((a, b) => (a.order || 0) - (b.order || 0))
+              .slice(0, MAX_PROFILE_GALLERY_PHOTOS);
+            for (const m of orderedFallback) {
+              if (m.id && !seenGallery.has(m.id)) {
+                seenGallery.add(m.id);
+                hydratedGallery.push({ mediaId: m.id, asset: m.photo });
+              }
+            }
+          }
+          setGalleryPhotosDraft(hydratedGallery);
+
           setAdviseOnDraft(Array.isArray(data.adviseOn) ? data.adviseOn : []);
           setSkillsDraft(Array.isArray(data.skills) ? data.skills : []);
           setContactsDraft(data.contacts || {});
@@ -533,14 +528,7 @@ export const AdminPeople: React.FC = () => {
       if (a.noteTh.trim().length > 500 || a.noteEn.trim().length > 500) {
         return { entries: [], error: `${idxLabel}: รายละเอียดเพิ่มเติมต้องไม่เกิน 500 ตัวอักษร` };
       }
-      if (a.photos.length > MAX_ACHIEVEMENT_PHOTOS) {
-        return {
-          entries: [],
-          error: `${idxLabel}: รูปภาพประกอบผลงานต้องไม่เกิน ${MAX_ACHIEVEMENT_PHOTOS} รูป`,
-        };
-      }
       const noteObj = buildL10nOptional(a.noteTh.slice(0, 500), a.noteEn.slice(0, 500));
-      const photoIds = a.photos.slice(0, MAX_ACHIEVEMENT_PHOTOS).map((p) => p.mediaId);
 
       entries.push({
         id: a.id || createLocalEntryId('ach'),
@@ -551,7 +539,6 @@ export const AdminPeople: React.FC = () => {
         yearTH: yearNum,
         level: a.level,
         ...(noteObj ? { note: noteObj } : {}),
-        ...(photoIds.length > 0 ? { photoIds } : {}),
       });
     }
     return { entries };
@@ -610,12 +597,6 @@ export const AdminPeople: React.FC = () => {
         yearTH: parseInt(a.yearTH.trim(), 10) || Number(academicYearTH) || 2569,
         level: a.level,
         note: buildL10nOptional(a.noteTh, a.noteEn),
-        ...(a.photos.length > 0
-          ? {
-              photoIds: a.photos.map((p) => p.mediaId),
-              photos: a.photos.map((p) => p.asset),
-            }
-          : {}),
       }));
 
     const sinceNum = sinceYearTH.trim() ? parseInt(sinceYearTH.trim(), 10) : undefined;
@@ -646,6 +627,12 @@ export const AdminPeople: React.FC = () => {
       bio: buildL10nOptional(bioTh, bioEn),
       quote: buildL10nOptional(profileQuoteTh, profileQuoteEn),
       ...(sinceNum && Number.isFinite(sinceNum) ? { sinceYearTH: sinceNum } : {}),
+      ...(galleryPhotosDraft.length > 0
+        ? {
+            galleryPhotoIds: galleryPhotosDraft.slice(0, MAX_PROFILE_GALLERY_PHOTOS).map((p) => p.mediaId),
+            galleryPhotos: galleryPhotosDraft.slice(0, MAX_PROFILE_GALLERY_PHOTOS).map((p) => p.asset),
+          }
+        : {}),
       career: parsedCareer,
       achievements: parsedAchievements,
       adviseOn: adviseOnDraft,
@@ -670,8 +657,8 @@ export const AdminPeople: React.FC = () => {
       setFormError('กำลังโหลดข้อมูลประวัติเดิม กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
-    if (uploadingAchState) {
-      setFormError('กำลังประมวลผลรูปภาพผลงาน กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
+    if (uploadingGalleryState) {
+      setFormError('กำลังประมวลผลรูปภาพประกอบประวัติ กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
     setFormError(null);
@@ -694,6 +681,7 @@ export const AdminPeople: React.FC = () => {
         Boolean(bioTh.trim()) ||
         Boolean(bioEn.trim()) ||
         Boolean(sinceYearTH.trim()) ||
+        galleryPhotosDraft.length > 0 ||
         careerDraft.length > 0 ||
         achievementsDraft.length > 0 ||
         adviseOnDraft.length > 0 ||
@@ -794,11 +782,16 @@ export const AdminPeople: React.FC = () => {
         profileQuoteEn.slice(0, 1000)
       );
 
+      const galleryPhotoIds = galleryPhotosDraft
+        .slice(0, MAX_PROFILE_GALLERY_PHOTOS)
+        .map((p) => p.mediaId);
+
       profilePayload = {
         personId: idPreview,
         ...(bioObj ? { bio: bioObj } : {}),
         ...(quoteObj ? { quote: quoteObj } : {}),
         ...(parsedSinceYear !== undefined ? { sinceYearTH: parsedSinceYear } : {}),
+        ...(galleryPhotoIds.length > 0 ? { galleryPhotoIds } : {}),
         career: careerRes.entries,
         achievements: achRes.entries,
         adviseOn: adviseOnDraft
@@ -953,34 +946,29 @@ export const AdminPeople: React.FC = () => {
         });
         opCount += 1;
 
-        // Keep track of active achievement media IDs so unused docs are deleted cleanly
+        // Persist profile gallery media docs (up to 5) & remove deleted media docs cleanly
         const activeMediaIds = new Set<string>();
         const mediaOps: Array<() => void> = [];
 
-        for (const ach of achievementsDraft) {
-          if (!ach.titleTh.trim()) continue;
-          const achId = ach.id || createLocalEntryId('ach');
-          ach.photos.slice(0, MAX_ACHIEVEMENT_PHOTOS).forEach((p, pIdx) => {
-            activeMediaIds.add(p.mediaId);
-            const cleanPhoto: ImageAsset = {
-              url: p.asset.url,
-              alt: (p.asset.alt || ach.titleTh.trim() || 'ภาพประกอบผลงาน').slice(0, 300),
-              ...(typeof p.asset.width === 'number' ? { width: p.asset.width } : {}),
-              ...(typeof p.asset.height === 'number' ? { height: p.asset.height } : {}),
-            };
-            const mediaDocPayload: Omit<PersonProfileMedia, 'id'> = {
-              personId: id,
-              achievementId: achId,
-              photo: cleanPhoto,
-              order: pIdx,
-              updatedAt: now,
-            };
-            mediaOps.push(() => {
-              batch.set(doc(db, 'peopleProfiles', id, 'media', p.mediaId), mediaDocPayload);
-              opCount += 1;
-            });
+        galleryPhotosDraft.slice(0, MAX_PROFILE_GALLERY_PHOTOS).forEach((p, pIdx) => {
+          activeMediaIds.add(p.mediaId);
+          const cleanPhoto: ImageAsset = {
+            url: p.asset.url,
+            alt: (p.asset.alt || name.trim() || 'ภาพประกอบประวัติ').slice(0, 300),
+            ...(typeof p.asset.width === 'number' ? { width: p.asset.width } : {}),
+            ...(typeof p.asset.height === 'number' ? { height: p.asset.height } : {}),
+          };
+          const mediaDocPayload: Omit<PersonProfileMedia, 'id' | 'achievementId'> = {
+            personId: id,
+            photo: cleanPhoto,
+            order: pIdx,
+            updatedAt: now,
+          };
+          mediaOps.push(() => {
+            batch.set(doc(db, 'peopleProfiles', id, 'media', p.mediaId), mediaDocPayload);
+            opCount += 1;
           });
-        }
+        });
 
         for (const oldMediaId of loadedMediaIdsRef.current) {
           if (!activeMediaIds.has(oldMediaId)) {
@@ -1298,6 +1286,78 @@ export const AdminPeople: React.FC = () => {
     setCareerDraft((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  // Profile gallery helpers (up to 5 photos below About/Bio)
+  const handleAddGalleryPhotos = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const remaining = MAX_PROFILE_GALLERY_PHOTOS - galleryPhotosDraft.length;
+    if (remaining <= 0) {
+      setGalleryPhotoError(`เพิ่มรูปภาพได้สูงสุด ${MAX_PROFILE_GALLERY_PHOTOS} รูป`);
+      return;
+    }
+
+    const allFiles = Array.from(fileList);
+    const filesToProcess = allFiles.slice(0, remaining);
+    const truncatedNotice =
+      allFiles.length > remaining
+        ? `เพิ่มรูปได้สูงสุด ${MAX_PROFILE_GALLERY_PHOTOS} รูป (นำเข้า ${remaining} รูปแรกให้แล้ว)`
+        : null;
+
+    setGalleryPhotoError(truncatedNotice);
+    setUploadingGalleryState({ current: 0, total: filesToProcess.length });
+    const addedPhotos: ProfileGalleryPhotoItem[] = [];
+    const altBase = (name.trim() || 'ภาพประกอบประวัติ').slice(0, 200);
+
+    try {
+      for (let i = 0; i < filesToProcess.length; i++) {
+        setUploadingGalleryState({ current: i + 1, total: filesToProcess.length });
+        const file = filesToProcess[i];
+        const asset = await uploadImage(file, {
+          folder: 'profile_gallery_photos',
+          maxDimension: 1200,
+          maxSizeMB: 0.22,
+          alt: altBase,
+        });
+        addedPhotos.push({
+          mediaId: createLocalEntryId('media'),
+          asset,
+        });
+      }
+
+      if (addedPhotos.length > 0) {
+        setProfileTouched(true);
+        setGalleryPhotosDraft((prev) =>
+          [...prev, ...addedPhotos].slice(0, MAX_PROFILE_GALLERY_PHOTOS)
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'ไม่สามารถประมวลผลรูปภาพได้ กรุณาลองเลือกไฟล์ JPG, PNG หรือ WebP';
+      setGalleryPhotoError(msg);
+    } finally {
+      setUploadingGalleryState(null);
+    }
+  };
+
+  const handleMoveGalleryPhoto = (photoIdx: number, dir: -1 | 1) => {
+    const nextIdx = photoIdx + dir;
+    if (nextIdx < 0 || nextIdx >= galleryPhotosDraft.length) return;
+    setProfileTouched(true);
+    setGalleryPhotosDraft((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(photoIdx, 1);
+      copy.splice(nextIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleRemoveGalleryPhoto = (photoIdx: number) => {
+    setProfileTouched(true);
+    setGalleryPhotoError(null);
+    setGalleryPhotosDraft((prev) => prev.filter((_, i) => i !== photoIdx));
+  };
+
   // Achievement helpers
   const handleAddAchievement = () => {
     if (achievementsDraft.length >= 50) return;
@@ -1311,7 +1371,6 @@ export const AdminPeople: React.FC = () => {
         level: 'school',
         noteTh: '',
         noteEn: '',
-        photos: [],
       },
       ...prev,
     ]);
@@ -1319,7 +1378,7 @@ export const AdminPeople: React.FC = () => {
 
   const handleUpdateAchievementField = (
     idx: number,
-    field: keyof Omit<AchievementFormItem, 'photos'>,
+    field: keyof AchievementFormItem,
     val: string
   ) => {
     setProfileTouched(true);
@@ -1331,107 +1390,6 @@ export const AdminPeople: React.FC = () => {
   const handleRemoveAchievement = (idx: number) => {
     setProfileTouched(true);
     setAchievementsDraft((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleAddAchievementPhotos = async (achId: string, fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const targetAch = achievementsDraft.find((a) => a.id === achId);
-    if (!targetAch) return;
-
-    const remaining = MAX_ACHIEVEMENT_PHOTOS - targetAch.photos.length;
-    if (remaining <= 0) {
-      setAchPhotoErrors((prev) => ({
-        ...prev,
-        [achId]: `เพิ่มรูปภาพได้สูงสุด ${MAX_ACHIEVEMENT_PHOTOS} รูปต่อ 1 ผลงาน`,
-      }));
-      return;
-    }
-
-    const allFiles = Array.from(fileList);
-    const filesToProcess = allFiles.slice(0, remaining);
-    const truncatedNotice =
-      allFiles.length > remaining
-        ? `เลือกได้สูงสุด ${MAX_ACHIEVEMENT_PHOTOS} รูปต่อ 1 ผลงาน (เพิ่มได้อีก ${remaining} รูป)`
-        : '';
-
-    setAchPhotoErrors((prev) => {
-      const next = { ...prev };
-      if (truncatedNotice) next[achId] = truncatedNotice;
-      else delete next[achId];
-      return next;
-    });
-
-    setUploadingAchState({ achId, current: 0, total: filesToProcess.length });
-    const addedPhotos: AchievementPhotoItem[] = [];
-    const altBase = (targetAch.titleTh.trim() || name.trim() || 'ภาพประกอบผลงาน').slice(0, 200);
-
-    try {
-      for (let i = 0; i < filesToProcess.length; i++) {
-        setUploadingAchState({ achId, current: i + 1, total: filesToProcess.length });
-        const file = filesToProcess[i];
-        const asset = await uploadImage(file, {
-          folder: 'achievement_photos',
-          maxDimension: 1200,
-          maxSizeMB: 0.22,
-          alt: altBase,
-        });
-        addedPhotos.push({
-          mediaId: createLocalEntryId('media'),
-          asset,
-        });
-      }
-
-      if (addedPhotos.length > 0) {
-        setProfileTouched(true);
-        setAchievementsDraft((prev) =>
-          prev.map((item) => {
-            if (item.id !== achId) return item;
-            const merged = [...item.photos, ...addedPhotos].slice(0, MAX_ACHIEVEMENT_PHOTOS);
-            return { ...item, photos: merged };
-          })
-        );
-      }
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'ไม่สามารถประมวลผลรูปภาพได้ กรุณาลองเลือกไฟล์ JPG, PNG หรือ WebP';
-      setAchPhotoErrors((prev) => ({ ...prev, [achId]: msg }));
-    } finally {
-      setUploadingAchState(null);
-    }
-  };
-
-  const handleMoveAchievementPhoto = (achId: string, photoIdx: number, dir: -1 | 1) => {
-    const nextIdx = photoIdx + dir;
-    setProfileTouched(true);
-    setAchievementsDraft((prev) =>
-      prev.map((item) => {
-        if (item.id !== achId) return item;
-        if (nextIdx < 0 || nextIdx >= item.photos.length) return item;
-        const copy = [...item.photos];
-        const [moved] = copy.splice(photoIdx, 1);
-        copy.splice(nextIdx, 0, moved);
-        return { ...item, photos: copy };
-      })
-    );
-  };
-
-  const handleRemoveAchievementPhoto = (achId: string, photoIdx: number) => {
-    setProfileTouched(true);
-    setAchPhotoErrors((prev) => {
-      if (!prev[achId]) return prev;
-      const next = { ...prev };
-      delete next[achId];
-      return next;
-    });
-    setAchievementsDraft((prev) =>
-      prev.map((item) =>
-        item.id === achId
-          ? { ...item, photos: item.photos.filter((_, i) => i !== photoIdx) }
-          : item
-      )
-    );
   };
 
   // Tag helpers
@@ -2286,6 +2244,111 @@ export const AdminPeople: React.FC = () => {
                             />
                           </div>
                         </div>
+
+                        {/* Profile Gallery Photos (up to 5 crisp photos directly under About/Bio) */}
+                        <div className="pt-3 border-t border-gold-border/20 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 font-semibold text-heading">
+                              <Images size={16} weight="light" className="text-gold-text" />
+                              <span>
+                                รูปภาพประกอบประวัติ ({galleryPhotosDraft.length}/{MAX_PROFILE_GALLERY_PHOTOS})
+                              </span>
+                            </div>
+
+                            {galleryPhotosDraft.length < MAX_PROFILE_GALLERY_PHOTOS && (
+                              <label
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 border border-gold-border/35 bg-surface-elevated rounded-sm text-[11px] font-medium text-heading transition-colors ${
+                                  uploadingGalleryState !== null
+                                    ? 'opacity-50 cursor-not-allowed'
+                                    : 'hover:border-gold hover:text-accent cursor-pointer'
+                                }`}
+                              >
+                                <Plus size={12} weight="bold" />
+                                <span>
+                                  {uploadingGalleryState
+                                    ? `กำลังบีบอัด (${uploadingGalleryState.current}/${uploadingGalleryState.total})...`
+                                    : 'เพิ่มรูปภาพ'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  multiple
+                                  disabled={uploadingGalleryState !== null}
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const files = e.target.files;
+                                    void handleAddGalleryPhotos(files);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            )}
+                          </div>
+
+                          <p className="text-[11px] text-text-muted">
+                            เพิ่มได้สูงสุด 5 รูป แสดงใต้ประวัติโดยสังเขป ระบบบีบอัดความละเอียดคมชัด (สูงสุด 1200px) เพื่อไม่ให้ภาพแตก
+                          </p>
+
+                          {galleryPhotoError && (
+                            <p className="text-[11px] text-error bg-error-bg/70 border border-error/25 px-2.5 py-1.5 rounded-sm">
+                              {galleryPhotoError}
+                            </p>
+                          )}
+
+                          {galleryPhotosDraft.length > 0 && (
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                              {galleryPhotosDraft.map((photoItem, pIdx) => (
+                                <div
+                                  key={photoItem.mediaId}
+                                  className="relative group bg-surface-elevated border border-gold-border/25 rounded-sm overflow-hidden flex flex-col"
+                                >
+                                  <div className="aspect-square bg-bg-alt overflow-hidden">
+                                    <img
+                                      src={photoItem.asset.url}
+                                      alt={photoItem.asset.alt || `รูปที่ ${pIdx + 1}`}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="px-1.5 py-1 flex items-center justify-between gap-1 border-t border-gold-border/15 bg-surface text-[10px] text-text-muted">
+                                    <span className="truncate tabular-numbers">
+                                      {photoItem.asset.width && photoItem.asset.height
+                                        ? `${photoItem.asset.width}×${photoItem.asset.height}`
+                                        : `#${pIdx + 1}`}
+                                    </span>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMoveGalleryPhoto(pIdx, -1)}
+                                        disabled={pIdx === 0}
+                                        aria-label="ย้ายรูปไปทางซ้าย"
+                                        className="p-0.5 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-30 cursor-pointer"
+                                      >
+                                        <ArrowLeft size={10} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMoveGalleryPhoto(pIdx, 1)}
+                                        disabled={pIdx === galleryPhotosDraft.length - 1}
+                                        aria-label="ย้ายรูปไปทางขวา"
+                                        className="p-0.5 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-30 cursor-pointer"
+                                      >
+                                        <ArrowRight size={10} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveGalleryPhoto(pIdx)}
+                                        aria-label="ลบรูปภาพ"
+                                        className="p-0.5 text-error border border-error/25 rounded-sm hover:bg-error-bg cursor-pointer"
+                                      >
+                                        <X size={10} weight="bold" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       {/* Section C: Career Timeline */}
@@ -2680,117 +2743,6 @@ export const AdminPeople: React.FC = () => {
                                       </div>
                                     </div>
                                   )}
-
-                                  {/* Achievement Photos (up to 5 crisp photos) */}
-                                  <div className="pt-2.5 border-t border-gold-border/15 space-y-2.5">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-heading">
-                                        <Images size={14} weight="light" className="text-gold-text" />
-                                        <span>
-                                          รูปภาพประกอบผลงาน ({ach.photos.length}/{MAX_ACHIEVEMENT_PHOTOS})
-                                        </span>
-                                      </div>
-
-                                      {ach.photos.length < MAX_ACHIEVEMENT_PHOTOS && (
-                                        <label
-                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 border border-gold-border/35 bg-surface rounded-sm text-[11px] font-medium text-heading transition-colors ${
-                                            uploadingAchState !== null
-                                              ? 'opacity-50 cursor-not-allowed'
-                                              : 'hover:border-gold hover:text-accent cursor-pointer'
-                                          }`}
-                                        >
-                                          <Plus size={12} weight="bold" />
-                                          <span>
-                                            {uploadingAchState?.achId === ach.id
-                                              ? `กำลังบีบอัด (${uploadingAchState.current}/${uploadingAchState.total})...`
-                                              : 'เพิ่มรูปภาพ'}
-                                          </span>
-                                          <input
-                                            type="file"
-                                            accept="image/*"
-                                            multiple
-                                            disabled={uploadingAchState !== null}
-                                            className="sr-only"
-                                            onChange={(e) => {
-                                              const files = e.target.files;
-                                              void handleAddAchievementPhotos(ach.id, files);
-                                              e.target.value = '';
-                                            }}
-                                          />
-                                        </label>
-                                      )}
-                                    </div>
-
-                                    <p className="text-[11px] text-text-muted">
-                                      เพิ่มได้สูงสุด 5 รูป ระบบบีบอัดความละเอียดคมชัด (สูงสุด 1200px) เพื่อไม่ให้ภาพแตก
-                                    </p>
-
-                                    {achPhotoErrors[ach.id] && (
-                                      <p className="text-[11px] text-error bg-error-bg/70 border border-error/25 px-2.5 py-1.5 rounded-sm">
-                                        {achPhotoErrors[ach.id]}
-                                      </p>
-                                    )}
-
-                                    {ach.photos.length > 0 && (
-                                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                                        {ach.photos.map((photoItem, pIdx) => (
-                                          <div
-                                            key={photoItem.mediaId}
-                                            className="relative group bg-surface border border-gold-border/25 rounded-sm overflow-hidden flex flex-col"
-                                          >
-                                            <div className="aspect-square bg-bg-alt overflow-hidden">
-                                              <img
-                                                src={photoItem.asset.url}
-                                                alt={photoItem.asset.alt || `รูปที่ ${pIdx + 1}`}
-                                                className="w-full h-full object-cover"
-                                              />
-                                            </div>
-                                            <div className="px-1.5 py-1 flex items-center justify-between gap-1 border-t border-gold-border/15 bg-surface text-[10px] text-text-muted">
-                                              <span className="truncate tabular-numbers">
-                                                {photoItem.asset.width && photoItem.asset.height
-                                                  ? `${photoItem.asset.width}×${photoItem.asset.height}`
-                                                  : `#${pIdx + 1}`}
-                                              </span>
-                                              <div className="flex items-center gap-0.5 shrink-0">
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    handleMoveAchievementPhoto(ach.id, pIdx, -1)
-                                                  }
-                                                  disabled={pIdx === 0}
-                                                  aria-label="ย้ายรูปไปทางซ้าย"
-                                                  className="p-0.5 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-30 cursor-pointer"
-                                                >
-                                                  <ArrowLeft size={10} />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    handleMoveAchievementPhoto(ach.id, pIdx, 1)
-                                                  }
-                                                  disabled={pIdx === ach.photos.length - 1}
-                                                  aria-label="ย้ายรูปไปทางขวา"
-                                                  className="p-0.5 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-30 cursor-pointer"
-                                                >
-                                                  <ArrowRight size={10} />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    handleRemoveAchievementPhoto(ach.id, pIdx)
-                                                  }
-                                                  aria-label="ลบรูปภาพ"
-                                                  className="p-0.5 text-error border border-error/25 rounded-sm hover:bg-error-bg cursor-pointer"
-                                                >
-                                                  <X size={10} weight="bold" />
-                                                </button>
-                                              </div>
-                                            </div>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
                                 </div>
                               ))}
                             </div>

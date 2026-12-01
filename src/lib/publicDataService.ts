@@ -1019,16 +1019,16 @@ function sanitizePublicPersonProfile(raw: PersonProfile): PersonProfile | null {
   };
 }
 
-async function hydrateProfileAchievementMedia(
+async function hydrateProfileMedia(
   personId: string,
   profile: PersonProfile | null,
   fromCacheOnly = false
 ): Promise<PersonProfile | null> {
   if (!profile) return null;
-  const hasPhotoIds = profile.achievements.some(
-    (a) => Array.isArray(a.photoIds) && a.photoIds.length > 0
-  );
-  if (!hasPhotoIds) return profile;
+  const photoIds = Array.isArray(profile.galleryPhotoIds)
+    ? profile.galleryPhotoIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  if (photoIds.length === 0) return profile;
 
   try {
     const mediaCol = collection(db, 'peopleProfiles', personId, 'media');
@@ -1041,16 +1041,12 @@ async function hydrateProfileAchievementMedia(
       }
     });
 
-    return {
-      ...profile,
-      achievements: profile.achievements.map((ach) => {
-        const ids = Array.isArray(ach.photoIds) ? ach.photoIds : [];
-        const photos = ids
-          .map((id) => mediaMap.get(id))
-          .filter((img): img is ImageAsset => Boolean(img?.url));
-        return photos.length > 0 ? { ...ach, photos } : ach;
-      }),
-    };
+    const galleryPhotos = photoIds
+      .slice(0, 5)
+      .map((id) => mediaMap.get(id))
+      .filter((img): img is ImageAsset => Boolean(img?.url));
+
+    return galleryPhotos.length > 0 ? { ...profile, galleryPhotos } : profile;
   } catch {
     return profile;
   }
@@ -1064,12 +1060,10 @@ function buildPersonProfileSignature(profile: PersonProfile | null): string {
       : profile.updatedAt && typeof (profile.updatedAt as { toMillis?: () => number }).toMillis === 'function'
       ? String((profile.updatedAt as { toMillis: () => number }).toMillis())
       : '';
-  const achMediaSig = profile.achievements
-    .map((a) => `${(a.photoIds || []).join(',')}:${a.photos?.length || 0}`)
-    .join(';');
+  const gallerySig = `${(profile.galleryPhotoIds || []).join(',')}:${profile.galleryPhotos?.length || 0}`;
   return `${profile.personId}:${profile.published ? 1 : 0}:${profile.consent?.publishContacts ? 1 : 0}:${
     profile.career.length
-  }:${profile.achievements.length}:${achMediaSig}:${updatedStr}`;
+  }:${profile.achievements.length}:${gallerySig}:${updatedStr}`;
 }
 
 /**
@@ -1123,7 +1117,7 @@ async function fetchFreshPersonProfile(
             personId: cachedDoc.id,
             ...cachedDoc.data(),
           } as PersonProfile);
-          const hydratedCached = await hydrateProfileAchievementMedia(personId, sanitized, true);
+          const hydratedCached = await hydrateProfileMedia(personId, sanitized, true);
           personProfileCache.set(personId, {
             data: hydratedCached,
             signature: buildPersonProfileSignature(hydratedCached),
@@ -1143,7 +1137,7 @@ async function fetchFreshPersonProfile(
           ...snap.data(),
         } as PersonProfile)
       : null;
-    const fresh = await hydrateProfileAchievementMedia(personId, sanitizedFresh, false);
+    const fresh = await hydrateProfileMedia(personId, sanitizedFresh, false);
 
     const sig = buildPersonProfileSignature(fresh);
     const prev = personProfileCache.get(personId);

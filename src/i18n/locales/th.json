@@ -973,7 +973,7 @@
     "linkCopied": "คัดลอกแล้ว",
     "printProfile": "พิมพ์ประวัติ",
     "previewModeBanner": "โหมดตัวอย่างสำหรับผู้ดูแล (ยังไม่ได้เผยแพร่สาธารณะ หรือแสดงผลตัวอย่าง)",
-    "viewPhotoAria": "ดูภาพประกอบผลงาน: {{title}} (ภาพที่ {{index}})",
+    "viewPhotoAria": "ดูภาพประกอบประวัติ: {{title}} (ภาพที่ {{index}})",
     "photoCounter": "ภาพที่ {{current}} จาก {{total}}",
     "prevPhoto": "ภาพก่อนหน้า",
     "nextPhoto": "ภาพถัดไป",

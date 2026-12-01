@@ -129,6 +129,7 @@
         "bio": { "type": "object" },
         "quote": { "type": "object" },
         "sinceYearTH": { "type": "number" },
+        "galleryPhotoIds": { "type": "array" },
         "career": { "type": "array" },
         "achievements": { "type": "array" },
         "adviseOn": { "type": "array" },
@@ -151,16 +152,15 @@
     },
     "PersonProfileMedia": {
       "title": "PersonProfileMedia",
-      "description": "High-clarity compressed photo attachment for an advisor achievement item, gated by parent profile publication and PDPA consent",
+      "description": "High-clarity compressed photo attachment for an advisor profile gallery (up to 5 photos), gated by parent profile publication and PDPA consent",
       "type": "object",
       "properties": {
         "personId": { "type": "string", "maxLength": 128 },
-        "achievementId": { "type": "string", "maxLength": 64 },
         "photo": { "type": "object" },
         "order": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
-      "required": ["personId", "achievementId", "photo", "order", "updatedAt"]
+      "required": ["personId", "photo", "order", "updatedAt"]
     },
     "Complaint": {
       "title": "Complaint",
@@ -367,7 +367,7 @@
     "/people/{id}": { "schema": "Person", "description": "Council board, advisors, and presidents" },
     "/peopleProfiles/{personId}": { "schema": "PersonProfile", "description": "Detailed public advisor biography, career timeline, achievements, and PDPA-gated social contacts" },
     "/peopleProfiles/{personId}/private/consent": { "schema": "PersonProfileConsentPrivate", "description": "Private PDPA consent evidence notes readable and writable only by admins" },
-    "/peopleProfiles/{personId}/media/{mediaId}": { "schema": "PersonProfileMedia", "description": "Photo attachments for advisor achievements (up to 5 per achievement), gated by parent PDPA consent" },
+    "/peopleProfiles/{personId}/media/{mediaId}": { "schema": "PersonProfileMedia", "description": "Photo attachments for advisor profile gallery (up to 5 photos), gated by parent PDPA consent" },
     "/complaints/{trackingCode}": { "schema": "Complaint", "description": "Public complaint records indexed by tracking code" },
     "/complaints/{trackingCode}/private/contact": { "schema": { "$ref": "object" }, "description": "Private contact info for complaint, viewable only by admins" },
     "/complaints/{trackingCode}/private/attachments": { "schema": { "$ref": "object" }, "description": "Private uploaded photos for complaint, viewable only by admins" },
