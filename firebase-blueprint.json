@@ -115,6 +115,8 @@
         "quote": { "type": "string", "maxLength": 1000 },
         "quoteEn": { "type": "string", "maxLength": 1000 },
         "order": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       },
@@ -152,10 +154,11 @@
     },
     "PersonProfileMedia": {
       "title": "PersonProfileMedia",
-      "description": "High-clarity compressed photo attachment for an advisor profile gallery (up to 5 photos), gated by parent profile publication and PDPA consent",
+      "description": "High-clarity compressed photo attachment for an advisor profile bio gallery (up to 7 photos) or individual achievement (1 photo per award), gated by parent profile publication and PDPA consent",
       "type": "object",
       "properties": {
         "personId": { "type": "string", "maxLength": 128 },
+        "achievementId": { "type": "string", "maxLength": 64 },
         "photo": { "type": "object" },
         "order": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 40 }
@@ -367,7 +370,7 @@
     "/people/{id}": { "schema": "Person", "description": "Council board, advisors, and presidents" },
     "/peopleProfiles/{personId}": { "schema": "PersonProfile", "description": "Detailed public advisor biography, career timeline, achievements, and PDPA-gated social contacts" },
     "/peopleProfiles/{personId}/private/consent": { "schema": "PersonProfileConsentPrivate", "description": "Private PDPA consent evidence notes readable and writable only by admins" },
-    "/peopleProfiles/{personId}/media/{mediaId}": { "schema": "PersonProfileMedia", "description": "Photo attachments for advisor profile gallery (up to 5 photos), gated by parent PDPA consent" },
+    "/peopleProfiles/{personId}/media/{mediaId}": { "schema": "PersonProfileMedia", "description": "Photo attachments for advisor profile bio gallery (up to 7 photos) and achievements (1 photo per award), gated by parent PDPA consent" },
     "/complaints/{trackingCode}": { "schema": "Complaint", "description": "Public complaint records indexed by tracking code" },
     "/complaints/{trackingCode}/private/contact": { "schema": { "$ref": "object" }, "description": "Private contact info for complaint, viewable only by admins" },
     "/complaints/{trackingCode}/private/attachments": { "schema": { "$ref": "object" }, "description": "Private uploaded photos for complaint, viewable only by admins" },

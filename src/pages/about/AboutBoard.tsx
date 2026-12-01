@@ -50,7 +50,7 @@ export const AboutBoard: React.FC = () => {
     const yearsSet = new Set<string>();
     const list: PersonItem[] = [];
     people.forEach((data) => {
-      if (data.role === 'board') {
+      if (data.role === 'board' && !data.archived) {
         list.push(data);
         if (data.yearTH) yearsSet.add(data.yearTH);
       }

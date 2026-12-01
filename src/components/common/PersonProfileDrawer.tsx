@@ -249,7 +249,7 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
 
   const galleryPhotos = useMemo(() => {
     if (!profile?.galleryPhotos || profile.galleryPhotos.length === 0) return [];
-    return profile.galleryPhotos.filter((p) => Boolean(p?.url)).slice(0, 5);
+    return profile.galleryPhotos.filter((p) => Boolean(p?.url)).slice(0, 7);
   }, [profile?.galleryPhotos]);
 
   const adviseOnItems = useMemo(() => {
@@ -489,7 +489,7 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
             )}
 
             {galleryPhotos.length > 0 && (
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 pt-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 pt-1.5">
                 {galleryPhotos.map((photoItem, pIdx) => {
                   const galleryTitle = nameRes.text || t('personProfile.sections.about');
                   return (
@@ -651,6 +651,30 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
                         </p>
                       )}
                     </div>
+
+                    {ach.photo?.url && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightbox({
+                            title: titleRes.text || t('personProfile.sections.achievements'),
+                            photos: [ach.photo!],
+                            index: 0,
+                          })
+                        }
+                        aria-label={t('personProfile.viewAwardPhotoAria', {
+                          title: titleRes.text || t('personProfile.sections.achievements'),
+                        })}
+                        className="group relative w-20 h-16 sm:w-24 sm:h-[72px] shrink-0 rounded-sm overflow-hidden border border-gold-border/30 hover:border-gold bg-bg-alt transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                      >
+                        <OptimizedImage
+                          asset={ach.photo}
+                          alt={ach.photo.alt || titleRes.text}
+                          targetWidth={280}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </button>
+                    )}
                   </li>
                 );
               })}

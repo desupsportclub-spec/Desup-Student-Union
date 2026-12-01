@@ -148,6 +148,8 @@ export interface Achievement {
   yearTH: number;
   level?: ProfileLevel;
   note?: L10n;
+  photoMediaId?: string;
+  photo?: ImageAsset;
 }
 
 export interface PersonProfileMedia {
@@ -208,6 +210,8 @@ export interface PersonItem {
   quote?: string;
   quoteEn?: string;
   order: number;
+  archived?: boolean;
+  archivedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }

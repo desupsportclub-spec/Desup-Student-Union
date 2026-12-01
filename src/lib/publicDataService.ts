@@ -98,7 +98,7 @@ function buildPeopleSignature(items: PersonItem[]): string {
   return items
     .map(
       (p) =>
-        `${p.id ?? ''}:${p.yearTH ?? ''}:${p.updatedAt ?? ''}:${p.order ?? 0}:${p.nameEn ?? ''}`
+        `${p.id ?? ''}:${p.yearTH ?? ''}:${p.updatedAt ?? ''}:${p.order ?? 0}:${p.archived ? 1 : 0}:${p.nameEn ?? ''}`
     )
     .join('|');
 }
@@ -1028,25 +1028,44 @@ async function hydrateProfileMedia(
   const photoIds = Array.isArray(profile.galleryPhotoIds)
     ? profile.galleryPhotoIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
     : [];
-  if (photoIds.length === 0) return profile;
+  const hasAchievementPhotos =
+    Array.isArray(profile.achievements) &&
+    profile.achievements.some((a) => Boolean(a.photoMediaId));
+
+  if (photoIds.length === 0 && !hasAchievementPhotos) return profile;
 
   try {
     const mediaCol = collection(db, 'peopleProfiles', personId, 'media');
     const snap = fromCacheOnly ? await getDocsFromCache(mediaCol) : await getDocs(mediaCol);
     const mediaMap = new Map<string, ImageAsset>();
+    const mediaByAchievementId = new Map<string, ImageAsset>();
     snap.forEach((d) => {
       const m = d.data() as PersonProfileMedia;
       if (m.photo?.url) {
         mediaMap.set(d.id, m.photo);
+        if (m.achievementId && !mediaByAchievementId.has(m.achievementId)) {
+          mediaByAchievementId.set(m.achievementId, m.photo);
+        }
       }
     });
 
     const galleryPhotos = photoIds
-      .slice(0, 5)
+      .slice(0, 7)
       .map((id) => mediaMap.get(id))
       .filter((img): img is ImageAsset => Boolean(img?.url));
 
-    return galleryPhotos.length > 0 ? { ...profile, galleryPhotos } : profile;
+    const hydratedAchievements = profile.achievements.map((ach) => {
+      const achPhoto =
+        (ach.photoMediaId ? mediaMap.get(ach.photoMediaId) : undefined) ||
+        mediaByAchievementId.get(ach.id);
+      return achPhoto?.url ? { ...ach, photo: achPhoto } : ach;
+    });
+
+    return {
+      ...profile,
+      ...(galleryPhotos.length > 0 ? { galleryPhotos } : {}),
+      achievements: hydratedAchievements,
+    };
   } catch {
     return profile;
   }
@@ -1061,9 +1080,12 @@ function buildPersonProfileSignature(profile: PersonProfile | null): string {
       ? String((profile.updatedAt as { toMillis: () => number }).toMillis())
       : '';
   const gallerySig = `${(profile.galleryPhotoIds || []).join(',')}:${profile.galleryPhotos?.length || 0}`;
+  const achSig = profile.achievements
+    .map((a) => `${a.id}:${a.photoMediaId ?? ''}:${a.photo?.url ? 1 : 0}`)
+    .join(',');
   return `${profile.personId}:${profile.published ? 1 : 0}:${profile.consent?.publishContacts ? 1 : 0}:${
     profile.career.length
-  }:${profile.achievements.length}:${gallerySig}:${updatedStr}`;
+  }:${profile.achievements.length}:${gallerySig}:${achSig}:${updatedStr}`;
 }
 
 /**

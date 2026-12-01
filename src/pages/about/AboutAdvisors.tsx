@@ -34,7 +34,7 @@ export interface AboutAdvisorsOutletContext {
 
 function filterAdvisors(list: PersonItem[]): PersonItem[] {
   return list
-    .filter((item) => item.role === 'advisor')
+    .filter((item) => item.role === 'advisor' && !item.archived)
     .sort((a, b) => (a.order || 999) - (b.order || 999));
 }
 

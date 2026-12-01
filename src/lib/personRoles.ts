@@ -73,7 +73,10 @@ export function resolveCurrentPresident(
   peopleList: PersonItem[],
   activeYearTH?: string
 ): PersonItem | null {
-  const candidates = filterHallPresidents(peopleList);
+  const activePool = peopleList.filter((person) => !person.archived);
+  const activeCandidates = filterHallPresidents(activePool);
+  const candidates =
+    activeCandidates.length > 0 ? activeCandidates : filterHallPresidents(peopleList);
   if (candidates.length === 0) return null;
 
   if (activeYearTH) {

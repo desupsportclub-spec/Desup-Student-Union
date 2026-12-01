@@ -14,10 +14,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  Archive,
   ArrowUp,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowCounterClockwise,
+  Check,
   Eye,
   Images,
   Plus,
@@ -70,7 +73,10 @@ interface CareerFormItem {
   highlightsEn: string;
 }
 
-const MAX_PROFILE_GALLERY_PHOTOS = 5;
+const MAX_PROFILE_GALLERY_PHOTOS = 7;
+
+type AdminPeopleTab = PersonRole | 'archive';
+type ArchiveRoleFilter = 'all' | 'board' | 'advisor' | 'president';
 
 interface ProfileGalleryPhotoItem {
   mediaId: string;
@@ -85,6 +91,8 @@ interface AchievementFormItem {
   level: ProfileLevel;
   noteTh: string;
   noteEn: string;
+  photoMediaId?: string;
+  photo?: ImageAsset;
 }
 
 const ACHIEVEMENT_LEVEL_OPTIONS: { id: ProfileLevel; label: string }[] = [
@@ -155,7 +163,19 @@ function careerToFormItem(entry: CareerEntry): CareerFormItem {
   };
 }
 
-function achievementToFormItem(ach: Achievement): AchievementFormItem {
+function achievementToFormItem(
+  ach: Achievement,
+  mediaMap?: Map<string, PersonProfileMedia>,
+  fallbackByAchId?: Map<string, { mediaId: string; photo: ImageAsset }>
+): AchievementFormItem {
+  const mediaFromRef = ach.photoMediaId ? mediaMap?.get(ach.photoMediaId) : undefined;
+  const fallback = ach.id ? fallbackByAchId?.get(ach.id) : undefined;
+  const resolvedMediaId =
+    mediaFromRef?.photo?.url && ach.photoMediaId ? ach.photoMediaId : fallback?.mediaId;
+  const resolvedPhoto = mediaFromRef?.photo?.url
+    ? mediaFromRef.photo
+    : fallback?.photo || ach.photo;
+
   return {
     id: ach.id || createLocalEntryId('ach'),
     titleTh: ach.title?.th || '',
@@ -164,6 +184,9 @@ function achievementToFormItem(ach: Achievement): AchievementFormItem {
     level: ach.level || 'school',
     noteTh: ach.note?.th || '',
     noteEn: ach.note?.en || '',
+    ...(resolvedMediaId && resolvedPhoto?.url
+      ? { photoMediaId: resolvedMediaId, photo: resolvedPhoto }
+      : {}),
   };
 }
 
@@ -173,7 +196,7 @@ export const AdminPeople: React.FC = () => {
   const [people, setPeople] = useState<PersonItem[]>(() =>
     initialCached ? sortPeopleList(initialCached) : []
   );
-  const [selectedRole, setSelectedRole] = useState<PersonRole>('board');
+  const [selectedTab, setSelectedTab] = useState<AdminPeopleTab>('board');
   const [loading, setLoading] = useState(!initialCached);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -183,6 +206,20 @@ export const AdminPeople: React.FC = () => {
   const [optimizingImages, setOptimizingImages] = useState(false);
   const [orderDrafts, setOrderDrafts] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+
+  // Archive & Long-press selection state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [archivingProgress, setArchivingProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [archiveRoleFilter, setArchiveRoleFilter] = useState<ArchiveRoleFilter>('all');
+  const [archiveYearFilter, setArchiveYearFilter] = useState<string>('all');
+  const longPressTimerRef = useRef<number | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const justLongPressedIdRef = useRef<string | null>(null);
 
   // Modal Tabs & Language
   const [modalTab, setModalTab] = useState<'basic' | 'profile'>('basic');
@@ -239,6 +276,10 @@ export const AdminPeople: React.FC = () => {
     total: number;
   } | null>(null);
   const [galleryPhotoError, setGalleryPhotoError] = useState<string | null>(null);
+  const [uploadingAchievementPhotoId, setUploadingAchievementPhotoId] = useState<string | null>(
+    null
+  );
+  const [achievementPhotoError, setAchievementPhotoError] = useState<Record<string, string>>({});
   const profileFetchSeqRef = useRef(0);
   const loadedMediaIdsRef = useRef<string[]>([]);
 
@@ -270,6 +311,8 @@ export const AdminPeople: React.FC = () => {
     setShowProfilePreview(false);
     setUploadingGalleryState(null);
     setGalleryPhotoError(null);
+    setUploadingAchievementPhotoId(null);
+    setAchievementPhotoError({});
     loadedMediaIdsRef.current = [];
   };
 
@@ -315,9 +358,15 @@ export const AdminPeople: React.FC = () => {
 
   useEffect(() => {
     void fetchPeople(true);
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
   }, []);
 
   const handleOpenCreate = () => {
+    const defaultRole: PersonRole = selectedTab === 'archive' ? 'board' : selectedTab;
     profileFetchSeqRef.current += 1;
     setEditingItem(null);
     setModalTab('basic');
@@ -325,17 +374,17 @@ export const AdminPeople: React.FC = () => {
     setFormError(null);
     setName('');
     setNameEn('');
-    setRole(selectedRole);
+    setRole(defaultRole);
     setAdvisorType('teacher');
     setAdvisorGroup('teacher');
-    setPosition(selectedRole === 'president' ? 'นายกองค์การนักเรียน' : '');
-    setPositionEn(selectedRole === 'president' ? 'Student Union President' : '');
+    setPosition(defaultRole === 'president' ? 'นายกองค์การนักเรียน' : '');
+    setPositionEn(defaultRole === 'president' ? 'Student Union President' : '');
     setGrade('');
     setGradeEn('');
     setHeadlineTh('');
     setHeadlineEn('');
     setYearTH(academicYearTH);
-    setOrder(people.filter((p) => p.role === selectedRole).length + 1);
+    setOrder(people.filter((p) => !p.archived && p.role === defaultRole).length + 1);
     setPhoto({ url: '', alt: '' });
     resetProfileDraft();
     setIsModalOpen(true);
@@ -376,12 +425,19 @@ export const AdminPeople: React.FC = () => {
       ]).then(([profileRes, privateRes, mediaRes]) => {
         if (profileFetchSeqRef.current !== reqSeq) return;
         const mediaMap = new Map<string, PersonProfileMedia>();
+        const mediaByAchievementId = new Map<string, { mediaId: string; photo: ImageAsset }>();
         const loadedIds: string[] = [];
         if (mediaRes.status === 'fulfilled') {
           mediaRes.value.forEach((mDoc) => {
             const mData = { id: mDoc.id, ...mDoc.data() } as PersonProfileMedia;
             mediaMap.set(mDoc.id, mData);
             loadedIds.push(mDoc.id);
+            if (mData.achievementId && mData.photo?.url) {
+              mediaByAchievementId.set(mData.achievementId, {
+                mediaId: mDoc.id,
+                photo: mData.photo,
+              });
+            }
           });
         }
         loadedMediaIdsRef.current = loadedIds;
@@ -405,7 +461,11 @@ export const AdminPeople: React.FC = () => {
             Array.isArray(data.career) ? data.career.map(careerToFormItem) : []
           );
           setAchievementsDraft(
-            Array.isArray(data.achievements) ? data.achievements.map(achievementToFormItem) : []
+            Array.isArray(data.achievements)
+              ? data.achievements.map((ach) =>
+                  achievementToFormItem(ach, mediaMap, mediaByAchievementId)
+                )
+              : []
           );
 
           const hydratedGallery: ProfileGalleryPhotoItem[] = [];
@@ -414,7 +474,7 @@ export const AdminPeople: React.FC = () => {
             for (const mId of data.galleryPhotoIds) {
               if (hydratedGallery.length >= MAX_PROFILE_GALLERY_PHOTOS) break;
               const docItem = mediaMap.get(mId);
-              if (docItem?.photo?.url && !seenGallery.has(mId)) {
+              if (docItem?.photo?.url && !docItem.achievementId && !seenGallery.has(mId)) {
                 seenGallery.add(mId);
                 hydratedGallery.push({ mediaId: mId, asset: docItem.photo });
               }
@@ -422,7 +482,7 @@ export const AdminPeople: React.FC = () => {
           }
           if (hydratedGallery.length === 0 && mediaMap.size > 0) {
             const orderedFallback = Array.from(mediaMap.values())
-              .filter((m) => Boolean(m.photo?.url) && Boolean(m.id))
+              .filter((m) => !m.achievementId && Boolean(m.photo?.url) && Boolean(m.id))
               .sort((a, b) => (a.order || 0) - (b.order || 0))
               .slice(0, MAX_PROFILE_GALLERY_PHOTOS);
             for (const m of orderedFallback) {
@@ -539,6 +599,7 @@ export const AdminPeople: React.FC = () => {
         yearTH: yearNum,
         level: a.level,
         ...(noteObj ? { note: noteObj } : {}),
+        ...(a.photoMediaId && a.photo?.url ? { photoMediaId: a.photoMediaId } : {}),
       });
     }
     return { entries };
@@ -597,6 +658,9 @@ export const AdminPeople: React.FC = () => {
         yearTH: parseInt(a.yearTH.trim(), 10) || Number(academicYearTH) || 2569,
         level: a.level,
         note: buildL10nOptional(a.noteTh, a.noteEn),
+        ...(a.photoMediaId && a.photo?.url
+          ? { photoMediaId: a.photoMediaId, photo: a.photo }
+          : {}),
       }));
 
     const sinceNum = sinceYearTH.trim() ? parseInt(sinceYearTH.trim(), 10) : undefined;
@@ -657,8 +721,8 @@ export const AdminPeople: React.FC = () => {
       setFormError('กำลังโหลดข้อมูลประวัติเดิม กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
-    if (uploadingGalleryState) {
-      setFormError('กำลังประมวลผลรูปภาพประกอบประวัติ กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
+    if (uploadingGalleryState || uploadingAchievementPhotoId) {
+      setFormError('กำลังประมวลผลรูปภาพ กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
     setFormError(null);
@@ -864,6 +928,12 @@ export const AdminPeople: React.FC = () => {
       photo: normalizedPhoto,
       // Only mirror external HTTP URLs so base64 payloads are never stored twice in Firestore
       photoUrl: normalizedPhoto.url.startsWith('http') ? normalizedPhoto.url : '',
+      ...(editingItem?.archived
+        ? {
+            archived: true,
+            ...(editingItem.archivedAt ? { archivedAt: editingItem.archivedAt } : {}),
+          }
+        : {}),
       createdAt: editingItem?.createdAt || now,
       updatedAt: now,
     };
@@ -875,8 +945,14 @@ export const AdminPeople: React.FC = () => {
 
     const id = editingItem?.id || doc(collection(db, 'people')).id;
     const savedItem: PersonItem = { ...personDoc, id };
+    const isEditingArchived = Boolean(editingItem?.archived);
     const sameRoleOthers = people
-      .filter((p) => p.role === role && p.id !== id)
+      .filter(
+        (p) =>
+          p.role === role &&
+          Boolean(p.archived) === isEditingArchived &&
+          p.id !== id
+      )
       .sort((a, b) => (a.order || 999) - (b.order || 999));
     const targetIndex = Math.max(0, Math.min(sameRoleOthers.length, (Number(order) || 1) - 1));
     sameRoleOthers.splice(targetIndex, 0, savedItem);
@@ -946,7 +1022,7 @@ export const AdminPeople: React.FC = () => {
         });
         opCount += 1;
 
-        // Persist profile gallery media docs (up to 5) & remove deleted media docs cleanly
+        // Persist profile gallery media docs (up to 7) & 1 photo per achievement, removing deleted media docs cleanly
         const activeMediaIds = new Set<string>();
         const mediaOps: Array<() => void> = [];
 
@@ -966,6 +1042,31 @@ export const AdminPeople: React.FC = () => {
           };
           mediaOps.push(() => {
             batch.set(doc(db, 'peopleProfiles', id, 'media', p.mediaId), mediaDocPayload);
+            opCount += 1;
+          });
+        });
+
+        achievementsDraft.forEach((ach) => {
+          if (!ach.photoMediaId || !ach.photo?.url) return;
+          activeMediaIds.add(ach.photoMediaId);
+          const cleanPhoto: ImageAsset = {
+            url: ach.photo.url,
+            alt: (ach.photo.alt || ach.titleTh.trim() || name.trim() || 'ภาพประกอบรางวัล').slice(
+              0,
+              300
+            ),
+            ...(typeof ach.photo.width === 'number' ? { width: ach.photo.width } : {}),
+            ...(typeof ach.photo.height === 'number' ? { height: ach.photo.height } : {}),
+          };
+          const mediaDocPayload: Omit<PersonProfileMedia, 'id'> = {
+            personId: id,
+            achievementId: ach.id,
+            photo: cleanPhoto,
+            order: 0,
+            updatedAt: now,
+          };
+          mediaOps.push(() => {
+            batch.set(doc(db, 'peopleProfiles', id, 'media', ach.photoMediaId!), mediaDocPayload);
             opCount += 1;
           });
         });
@@ -1124,7 +1225,301 @@ export const AdminPeople: React.FC = () => {
     setDeleteTarget({ id, name: personName });
   };
 
-  const filteredPeople = people.filter((p) => p.role === selectedRole);
+  const canSelectTab = selectedTab === 'board' || selectedTab === 'advisor';
+
+  const activeBoardCount = useMemo(
+    () => people.filter((p) => !p.archived && p.role === 'board').length,
+    [people]
+  );
+  const activeAdvisorCount = useMemo(
+    () => people.filter((p) => !p.archived && p.role === 'advisor').length,
+    [people]
+  );
+  const activePresidentCount = useMemo(
+    () => people.filter((p) => !p.archived && p.role === 'president').length,
+    [people]
+  );
+
+  const archivedPeopleAll = useMemo(() => {
+    return people
+      .filter((p) => Boolean(p.archived))
+      .sort((a, b) => {
+        const yearDiff = (b.yearTH || '').localeCompare(a.yearTH || '');
+        if (yearDiff !== 0) return yearDiff;
+        const archDiff = (b.archivedAt || '').localeCompare(a.archivedAt || '');
+        if (archDiff !== 0) return archDiff;
+        return (a.order || 999) - (b.order || 999);
+      });
+  }, [people]);
+
+  const archiveAvailableYears = useMemo(() => {
+    const years = new Set<string>();
+    archivedPeopleAll.forEach((p) => {
+      if (p.yearTH) years.add(p.yearTH);
+    });
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [archivedPeopleAll]);
+
+  const filteredPeople = useMemo(() => {
+    if (selectedTab === 'archive') {
+      return archivedPeopleAll.filter((p) => {
+        if (archiveRoleFilter !== 'all' && p.role !== archiveRoleFilter) return false;
+        if (archiveYearFilter !== 'all' && p.yearTH !== archiveYearFilter) return false;
+        return true;
+      });
+    }
+    return people.filter((p) => !p.archived && p.role === selectedTab);
+  }, [people, selectedTab, archivedPeopleAll, archiveRoleFilter, archiveYearFilter]);
+
+  const selectableVisibleIds = useMemo(
+    () =>
+      canSelectTab
+        ? filteredPeople.map((p) => p.id).filter((id): id is string => Boolean(id))
+        : [],
+    [canSelectTab, filteredPeople]
+  );
+
+  const allVisibleSelected =
+    selectableVisibleIds.length > 0 &&
+    selectableVisibleIds.every((id) => selectedIds.includes(id));
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pointerStartRef.current = null;
+  };
+
+  const handleRowPointerDown = (
+    e: React.PointerEvent<HTMLTableRowElement>,
+    personId?: string
+  ) => {
+    if (!canSelectTab || !personId || archivingProgress) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, a, input, select, textarea, label')) return;
+
+    clearLongPressTimer();
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      justLongPressedIdRef.current = personId;
+      setSelectionMode(true);
+      setOrderDrafts({});
+      setSelectedIds((prev) => (prev.includes(personId) ? prev : [...prev, personId]));
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(18);
+        } catch {
+          // Ignore vibrate failure on unsupported browsers
+        }
+      }
+    }, 450);
+  };
+
+  const handleRowPointerMove = (e: React.PointerEvent<HTMLTableRowElement>) => {
+    if (!pointerStartRef.current || longPressTimerRef.current === null) return;
+    const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+    const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+    if (dx > 8 || dy > 8) {
+      clearLongPressTimer();
+    }
+  };
+
+  const togglePersonSelection = (personId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(personId) ? prev.filter((id) => id !== personId) : [...prev, personId]
+    );
+  };
+
+  const handleRowClick = (
+    e: React.MouseEvent<HTMLTableRowElement>,
+    personId?: string
+  ) => {
+    if (!canSelectTab || !personId || archivingProgress) return;
+    if (justLongPressedIdRef.current === personId) {
+      justLongPressedIdRef.current = null;
+      return;
+    }
+    if (!selectionMode) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, a, input, select, textarea, label')) return;
+    togglePersonSelection(personId);
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !selectableVisibleIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...selectableVisibleIds])));
+    }
+  };
+
+  const handleExitSelectionMode = () => {
+    clearLongPressTimer();
+    setSelectionMode(false);
+    setSelectedIds([]);
+  };
+
+  const handleArchiveSelected = async () => {
+    if (archivingProgress || selectedIds.length === 0) return;
+    const targets = people.filter(
+      (p) => p.id && selectedIds.includes(p.id) && !p.archived
+    );
+    if (targets.length === 0) return;
+
+    setLoadError(null);
+    setArchivingProgress({ current: 0, total: targets.length });
+    const now = new Date().toISOString();
+
+    try {
+      const BATCH_LIMIT = 400;
+      let batch = writeBatch(db);
+      let opCount = 0;
+
+      const flushBatch = async () => {
+        if (opCount >= BATCH_LIMIT) {
+          await batch.commit();
+          batch = writeBatch(db);
+          opCount = 0;
+        }
+      };
+
+      const archivedAdvisorIds: string[] = [];
+
+      for (let i = 0; i < targets.length; i++) {
+        const person = targets[i];
+        if (!person.id) continue;
+        setArchivingProgress({ current: i + 1, total: targets.length });
+
+        const srcUrl = person.photo?.url || person.photoUrl || '';
+        let compressedPhoto: ImageAsset = {
+          url: srcUrl,
+          alt: person.photo?.alt || person.name,
+          ...(typeof person.photo?.width === 'number' ? { width: person.photo.width } : {}),
+          ...(typeof person.photo?.height === 'number' ? { height: person.photo.height } : {}),
+        };
+
+        if (srcUrl.startsWith('data:image/')) {
+          try {
+            compressedPhoto = await recompressDataUrl(srcUrl, {
+              maxDimension: 600,
+              maxSizeMB: 0.08,
+              alt: person.name,
+            });
+          } catch (compressErr) {
+            console.warn('Could not recompress portrait during archive:', compressErr);
+          }
+        }
+
+        await flushBatch();
+        batch.update(doc(db, 'people', person.id), {
+          archived: true,
+          archivedAt: now,
+          photo: compressedPhoto,
+          photoUrl: compressedPhoto.url.startsWith('http') ? compressedPhoto.url : '',
+          updatedAt: now,
+        });
+        opCount += 1;
+
+        if (person.role === 'advisor') {
+          archivedAdvisorIds.push(person.id);
+          try {
+            const mediaSnap = await getDocs(
+              collection(db, 'peopleProfiles', person.id, 'media')
+            );
+            for (const mediaDoc of mediaSnap.docs) {
+              const mData = mediaDoc.data() as PersonProfileMedia;
+              const mUrl = mData.photo?.url || '';
+              if (mUrl.startsWith('data:image/')) {
+                try {
+                  const compressedMedia = await recompressDataUrl(mUrl, {
+                    maxDimension: 720,
+                    maxSizeMB: 0.1,
+                    alt: mData.photo?.alt || person.name,
+                  });
+                  const cleanMedia: Omit<PersonProfileMedia, 'id'> = {
+                    personId: mData.personId || person.id,
+                    ...(mData.achievementId ? { achievementId: mData.achievementId } : {}),
+                    photo: {
+                      url: compressedMedia.url,
+                      alt: (mData.photo?.alt || person.name || 'ภาพประกอบประวัติ').slice(0, 300),
+                      ...(typeof compressedMedia.width === 'number'
+                        ? { width: compressedMedia.width }
+                        : {}),
+                      ...(typeof compressedMedia.height === 'number'
+                        ? { height: compressedMedia.height }
+                        : {}),
+                    },
+                    order: typeof mData.order === 'number' ? mData.order : 0,
+                    updatedAt: now,
+                  };
+                  await flushBatch();
+                  batch.set(
+                    doc(db, 'peopleProfiles', person.id, 'media', mediaDoc.id),
+                    cleanMedia
+                  );
+                  opCount += 1;
+                } catch (mediaCompressErr) {
+                  console.warn('Could not recompress advisor gallery photo:', mediaCompressErr);
+                }
+              }
+            }
+          } catch (mediaFetchErr) {
+            console.warn('Could not fetch advisor media for archive compression:', mediaFetchErr);
+          }
+        }
+      }
+
+      if (opCount > 0) {
+        await batch.commit();
+      }
+
+      invalidatePublicDataCache('people');
+      archivedAdvisorIds.forEach((advId) => invalidatePublicDataCache('peopleProfiles', advId));
+
+      handleExitSelectionMode();
+      setOrderDrafts({});
+      await fetchPeople(false);
+      setSuccessModalTitle(
+        `จัดเก็บ ${targets.length} รายชื่อลงทำเนียบบุคลากร พร้อมบีบอัดรูปภาพเรียบร้อยแล้ว`
+      );
+    } catch (err) {
+      console.error('Archive selected personnel failed:', err);
+      setLoadError('ไม่สามารถจัดเก็บข้อมูลลงคลังได้ กรุณาตรวจสอบสิทธิ์ผู้ดูแลแล้วลองใหม่');
+    } finally {
+      setArchivingProgress(null);
+    }
+  };
+
+  const handleRestorePerson = async (item: PersonItem) => {
+    if (!item.id || restoringId) return;
+    setRestoringId(item.id);
+    setLoadError(null);
+    const now = new Date().toISOString();
+    const nextOrder = people.filter((p) => !p.archived && p.role === item.role).length + 1;
+
+    try {
+      await updateDoc(doc(db, 'people', item.id), {
+        archived: false,
+        archivedAt: '',
+        order: nextOrder,
+        updatedAt: now,
+      });
+      invalidatePublicDataCache('people');
+      if (item.role === 'advisor') {
+        invalidatePublicDataCache('peopleProfiles', item.id);
+      }
+      await fetchPeople(false);
+      setSuccessModalTitle(`กู้คืน ${item.name} กลับสู่รายชื่อปัจจุบันเรียบร้อยแล้ว`);
+    } catch (err) {
+      console.error('Restore person failed:', err);
+      setLoadError('ไม่สามารถกู้คืนข้อมูลได้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setRestoringId(null);
+    }
+  };
 
   const persistReorderedList = async (reorderedRoleList: PersonItem[]) => {
     const now = new Date().toISOString();
@@ -1286,7 +1681,7 @@ export const AdminPeople: React.FC = () => {
     setCareerDraft((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  // Profile gallery helpers (up to 5 photos below About/Bio)
+  // Profile gallery helpers (up to 7 photos below About/Bio)
   const handleAddGalleryPhotos = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const remaining = MAX_PROFILE_GALLERY_PHOTOS - galleryPhotosDraft.length;
@@ -1388,8 +1783,73 @@ export const AdminPeople: React.FC = () => {
   };
 
   const handleRemoveAchievement = (idx: number) => {
+    const removedId = achievementsDraft[idx]?.id;
     setProfileTouched(true);
     setAchievementsDraft((prev) => prev.filter((_, i) => i !== idx));
+    if (removedId) {
+      setAchievementPhotoError((prev) => {
+        if (!(removedId in prev)) return prev;
+        const next = { ...prev };
+        delete next[removedId];
+        return next;
+      });
+    }
+  };
+
+  const handleSetAchievementPhoto = async (achIdx: number, fileList: FileList | null) => {
+    const file = fileList?.[0];
+    const targetAch = achievementsDraft[achIdx];
+    if (!file || !targetAch) return;
+
+    const achId = targetAch.id;
+    setAchievementPhotoError((prev) => {
+      if (!(achId in prev)) return prev;
+      const next = { ...prev };
+      delete next[achId];
+      return next;
+    });
+    setUploadingAchievementPhotoId(achId);
+
+    try {
+      const asset = await uploadImage(file, {
+        folder: 'achievement_photos',
+        maxDimension: 1200,
+        maxSizeMB: 0.22,
+        alt: (targetAch.titleTh.trim() || name.trim() || 'ภาพประกอบรางวัล').slice(0, 200),
+      });
+      const mediaId = targetAch.photoMediaId || createLocalEntryId('achmedia');
+      setProfileTouched(true);
+      setAchievementsDraft((prev) =>
+        prev.map((item) =>
+          item.id === achId ? { ...item, photoMediaId: mediaId, photo: asset } : item
+        )
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'ไม่สามารถประมวลผลรูปภาพได้ กรุณาลองเลือกไฟล์ JPG, PNG หรือ WebP';
+      setAchievementPhotoError((prev) => ({ ...prev, [achId]: msg }));
+    } finally {
+      setUploadingAchievementPhotoId((curr) => (curr === achId ? null : curr));
+    }
+  };
+
+  const handleRemoveAchievementPhoto = (achIdx: number) => {
+    const targetAch = achievementsDraft[achIdx];
+    if (!targetAch) return;
+    setProfileTouched(true);
+    setAchievementsDraft((prev) =>
+      prev.map((item, i) =>
+        i === achIdx ? { ...item, photoMediaId: undefined, photo: undefined } : item
+      )
+    );
+    setAchievementPhotoError((prev) => {
+      if (!(targetAch.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetAch.id];
+      return next;
+    });
   };
 
   // Tag helpers
@@ -1446,26 +1906,43 @@ export const AdminPeople: React.FC = () => {
       </div>
 
       {/* Role Tabs */}
-      <div className="flex items-center gap-6 border-b border-gold-border/15 text-xs font-medium pb-2">
-        {[
-          { id: 'board', label: 'คณะกรรมการองค์การนักเรียน' },
-          { id: 'advisor', label: 'คณะกรรมการที่ปรึกษา' },
-          { id: 'president', label: 'ทำเนียบนายกองค์การนักเรียน' },
-        ].map((t) => (
+      <div className="flex flex-wrap items-center gap-4 sm:gap-6 border-b border-gold-border/15 text-xs font-medium pb-2">
+        {(
+          [
+            { id: 'board', label: 'คณะกรรมการองค์การนักเรียน', count: activeBoardCount },
+            { id: 'advisor', label: 'คณะกรรมการที่ปรึกษา', count: activeAdvisorCount },
+            { id: 'president', label: 'ทำเนียบนายกองค์การนักเรียน', count: activePresidentCount },
+            { id: 'archive', label: 'ทำเนียบบุคลากร (คลัง)', count: archivedPeopleAll.length },
+          ] as const
+        ).map((tab) => (
           <button
-            key={t.id}
+            key={tab.id}
+            type="button"
             onClick={() => {
-              setSelectedRole(t.id as PersonRole);
+              setSelectedTab(tab.id);
               setOrderDrafts({});
+              handleExitSelectionMode();
             }}
-            className={`pb-2 whitespace-nowrap transition-colors relative ${
-              selectedRole === t.id
+            className={`pb-2 whitespace-nowrap transition-colors relative inline-flex items-center gap-1.5 cursor-pointer ${
+              selectedTab === tab.id
                 ? 'text-accent font-semibold'
                 : 'text-text-muted hover:text-heading'
             }`}
           >
-            <span>{t.label}</span>
-            {selectedRole === t.id && (
+            {tab.id === 'archive' && <Archive size={14} weight="light" />}
+            <span>{tab.label}</span>
+            {tab.count > 0 && (
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded-sm tabular-numbers ${
+                  selectedTab === tab.id
+                    ? 'bg-brand-soft text-accent'
+                    : 'bg-surface border border-gold-border/20 text-text-muted'
+                }`}
+              >
+                {tab.count}
+              </span>
+            )}
+            {selectedTab === tab.id && (
               <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gold" />
             )}
           </button>
@@ -1509,18 +1986,200 @@ export const AdminPeople: React.FC = () => {
               ลองโหลดใหม่
             </button>
           </div>
+        ) : selectedTab === 'archive' ? (
+          archivedPeopleAll.length === 0 ? (
+            <div className="p-12 text-center space-y-2 text-xs text-text-muted">
+              <p className="font-serif text-base text-heading">ยังไม่มีข้อมูลในทำเนียบบุคลากร</p>
+              <p>
+                กดค้างที่แถวรายชื่อในแท็บ &quot;คณะกรรมการองค์การนักเรียน&quot; หรือ &quot;คณะกรรมการที่ปรึกษา&quot; แล้วเลือก &quot;จัดเก็บลงคลังทำเนียบ&quot; เพื่อให้รูปภาพถูกบีบอัดและย้ายมาเก็บไว้ที่นี่
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="px-4 py-2.5 bg-surface border-b border-gold-border/15 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="text-[11px] text-text-muted">
+                  รายชื่อบุคลากรที่จัดเก็บลงทำเนียบแล้ว (รูปภาพถูกบีบอัดเพื่อประหยัดพื้นที่ และแสดงผลบนหน้าทำเนียบประธาน &rarr; ทำเนียบองค์การนักเรียน)
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="กรองตามกลุ่มเดิม"
+                    value={archiveRoleFilter}
+                    onChange={(e) => setArchiveRoleFilter(e.target.value as ArchiveRoleFilter)}
+                    className="px-2.5 py-1 bg-surface-elevated border border-gold-border/35 rounded-sm text-xs text-heading focus:outline-none focus:border-gold"
+                  >
+                    <option value="all">ทุกกลุ่ม</option>
+                    <option value="board">คณะกรรมการองค์การนักเรียน</option>
+                    <option value="advisor">คณะกรรมการที่ปรึกษา</option>
+                  </select>
+                  <select
+                    aria-label="กรองตามปีการศึกษา"
+                    value={archiveYearFilter}
+                    onChange={(e) => setArchiveYearFilter(e.target.value)}
+                    className="px-2.5 py-1 bg-surface-elevated border border-gold-border/35 rounded-sm text-xs text-heading focus:outline-none focus:border-gold"
+                  >
+                    <option value="all">ทุกปีการศึกษา</option>
+                    {archiveAvailableYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        ปีการศึกษา {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {filteredPeople.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-surface border-b border-gold-border/15 text-gold-text uppercase tracking-wider font-medium">
+                      <tr>
+                        <th className="py-3 px-4">รูปภาพ</th>
+                        <th className="py-3 px-4">ชื่อ-นามสกุล</th>
+                        <th className="py-3 px-4">หมวดหมู่เดิม</th>
+                        <th className="py-3 px-4">ตำแหน่ง</th>
+                        <th className="py-3 px-4">ปีการศึกษา</th>
+                        <th className="py-3 px-4 text-center">การจัดการ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gold-border/10">
+                      {filteredPeople.map((item) => {
+                        const advType =
+                          item.role === 'advisor' ? resolveAdvisorType(item) : null;
+                        const isRestoring = restoringId === item.id;
+                        return (
+                          <tr key={item.id} className="transition-colors hover:bg-bg-alt/60">
+                            <td className="py-2.5 px-4">
+                              <div className="w-10 h-12 bg-bg-alt rounded-sm overflow-hidden border border-gold-border/20">
+                                {(item.photo?.url || item.photoUrl) && (
+                                  <img
+                                    src={item.photo?.url || item.photoUrl}
+                                    alt={item.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="w-full h-full object-cover"
+                                  />
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 font-medium text-text">
+                              <div>{item.name}</div>
+                              {item.nameEn && (
+                                <div className="text-[10px] text-text-muted mt-0.5">
+                                  EN: {item.nameEn}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] px-2 py-0.5 rounded-sm bg-surface border border-gold-border/30 text-heading font-medium">
+                                  {item.role === 'board'
+                                    ? 'คณะกรรมการ'
+                                    : item.role === 'advisor'
+                                    ? advType === 'student'
+                                      ? 'ที่ปรึกษาฝ่ายนักเรียน'
+                                      : 'ที่ปรึกษาฝ่ายครู'
+                                    : 'นายกองค์การนักเรียน'}
+                                </span>
+                                {item.role === 'advisor' && item.hasProfile && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-success-bg border border-success/30 text-success font-medium">
+                                    มีประวัติเผยแพร่
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-accent font-medium">{item.position}</td>
+                            <td className="py-3 px-4 text-gold-text">{item.yearTH}</td>
+                            <td className="py-3 px-4 text-center space-x-2.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled={isRestoring}
+                                onClick={() => void handleRestorePerson(item)}
+                                className="inline-flex items-center gap-1 text-gold-text hover:underline disabled:opacity-50 cursor-pointer"
+                              >
+                                <ArrowCounterClockwise size={13} weight="light" />
+                                <span>{isRestoring ? 'กำลังกู้คืน...' : 'กู้คืน'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(item)}
+                                className="text-accent hover:underline cursor-pointer"
+                              >
+                                แก้ไข
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(item.id!, item.name)}
+                                className="text-error hover:underline cursor-pointer"
+                              >
+                                ลบ
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-10 text-center text-xs text-text-muted">
+                  ไม่พบรายชื่อในตัวกรองที่เลือก
+                </div>
+              )}
+            </>
+          )
         ) : filteredPeople.length > 0 ? (
           <>
-            <div className="px-4 py-2 bg-surface border-b border-gold-border/15 flex items-center justify-between text-[11px] text-text-muted">
-              <span>พิมพ์แก้ตัวเลขลำดับ แล้วกดปุ่มยืนยันด้านล่างขวาเพื่อบันทึกลำดับใหม่</span>
-              {reordering && (
-                <span className="text-gold-text font-medium">กำลังบันทึกลำดับ...</span>
-              )}
+            <div className="px-4 py-2.5 bg-surface border-b border-gold-border/15 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+              <span>
+                {canSelectTab
+                  ? 'กดค้างที่แถว ~0.5 วินาทีเพื่อเลือกรายการจัดเก็บลงทำเนียบบุคลากร · แก้ไขตัวเลขลำดับแล้วกดยืนยัน'
+                  : 'พิมพ์แก้ตัวเลขลำดับ แล้วกดปุ่มยืนยันด้านล่างขวาเพื่อบันทึกลำดับใหม่'}
+              </span>
+              <div className="flex items-center gap-2">
+                {reordering && (
+                  <span className="text-gold-text font-medium">กำลังบันทึกลำดับ...</span>
+                )}
+                {canSelectTab && (
+                  <button
+                    type="button"
+                    disabled={Boolean(archivingProgress)}
+                    onClick={() => {
+                      if (selectionMode) {
+                        handleExitSelectionMode();
+                      } else {
+                        setSelectionMode(true);
+                        setOrderDrafts({});
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-sm border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                      selectionMode
+                        ? 'border-gold bg-brand-soft text-accent'
+                        : 'border-gold-border/35 bg-surface-elevated text-heading hover:border-gold'
+                    }`}
+                  >
+                    <Archive size={13} weight="light" />
+                    <span>
+                      {selectionMode ? 'ยกเลิกการเลือก' : 'เลือกเพื่อจัดเก็บลงคลัง'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-surface border-b border-gold-border/15 text-gold-text uppercase tracking-wider font-medium">
                   <tr>
+                    {selectionMode && canSelectTab && (
+                      <th className="py-3 px-3 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={handleToggleSelectAllVisible}
+                          aria-label="เลือกทั้งหมดในแท็บนี้"
+                          className="accent-brand cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="py-3 px-4 w-24">ลำดับ</th>
                     <th className="py-3 px-4">รูปภาพ</th>
                     <th className="py-3 px-4">ชื่อ-นามสกุล</th>
@@ -1549,15 +2208,45 @@ export const AdminPeople: React.FC = () => {
                       Math.max(1, Math.min(filteredPeople.length, parsedDraft)) !== currentOrder;
 
                     const advType = item.role === 'advisor' ? resolveAdvisorType(item) : null;
+                    const isSelected = Boolean(item.id && selectedIds.includes(item.id));
 
                     return (
-                      <tr key={item.id} className="transition-colors hover:bg-bg-alt/60">
+                      <tr
+                        key={item.id}
+                        onPointerDown={(e) => handleRowPointerDown(e, item.id)}
+                        onPointerMove={handleRowPointerMove}
+                        onPointerUp={clearLongPressTimer}
+                        onPointerCancel={clearLongPressTimer}
+                        onPointerLeave={clearLongPressTimer}
+                        onClick={(e) => handleRowClick(e, item.id)}
+                        className={`transition-colors ${
+                          canSelectTab ? 'select-none' : ''
+                        } ${
+                          selectionMode && canSelectTab ? 'cursor-pointer' : ''
+                        } ${
+                          isSelected
+                            ? 'bg-brand-soft/45 hover:bg-brand-soft/60'
+                            : 'hover:bg-bg-alt/60'
+                        }`}
+                      >
+                        {selectionMode && canSelectTab && (
+                          <td className="py-3 px-3 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              disabled={!item.id || Boolean(archivingProgress)}
+                              onChange={() => item.id && togglePersonSelection(item.id)}
+                              aria-label={`เลือก ${item.name}`}
+                              className="accent-brand cursor-pointer"
+                            />
+                          </td>
+                        )}
                         <td className="py-3 px-4 whitespace-nowrap">
                           <input
                             type="number"
                             min={1}
                             max={filteredPeople.length}
-                            disabled={reordering}
+                            disabled={reordering || selectionMode}
                             value={isRowDrafted ? draftVal : String(currentOrder)}
                             onChange={(e) => {
                               if (!item.id) return;
@@ -1638,14 +2327,16 @@ export const AdminPeople: React.FC = () => {
                         <td className="py-3 px-4 text-gold-text">{item.yearTH}</td>
                         <td className="py-3 px-4 text-center space-x-2 whitespace-nowrap">
                           <button
+                            type="button"
                             onClick={() => handleOpenEdit(item)}
-                            className="text-accent hover:underline"
+                            className="text-accent hover:underline cursor-pointer"
                           >
                             แก้ไข
                           </button>
                           <button
+                            type="button"
                             onClick={() => handleDelete(item.id!, item.name)}
-                            className="text-error hover:underline"
+                            className="text-error hover:underline cursor-pointer"
                           >
                             ลบ
                           </button>
@@ -1659,13 +2350,56 @@ export const AdminPeople: React.FC = () => {
           </>
         ) : (
           <div className="p-12 text-center text-xs text-text-muted">
-            ยังไม่มีข้อมูลในหมวดหมู่นี้ กดปุ่ม "เพิ่มข้อมูลบุคคล" เพื่อเริ่มบันทึก
+            ยังไม่มีข้อมูลในหมวดหมู่นี้ กดปุ่ม &quot;เพิ่มข้อมูลบุคคล&quot; เพื่อเริ่มบันทึก
           </div>
         )}
       </div>
 
+      {/* Bottom multi-select bar for long-press / archive */}
+      {selectionMode && canSelectTab && (
+        <div className="sticky bottom-4 z-30 flex justify-end">
+          <div className="bg-surface-elevated border border-gold rounded-sm shadow-editorial px-4 py-2.5 flex flex-wrap items-center gap-3 text-xs">
+            <span className="inline-flex items-center gap-1.5 text-heading font-medium">
+              <Check size={14} weight="bold" className="text-gold-text" />
+              <span>เลือกแล้ว {selectedIds.length} รายการ</span>
+            </span>
+            <button
+              type="button"
+              disabled={Boolean(archivingProgress) || selectableVisibleIds.length === 0}
+              onClick={handleToggleSelectAllVisible}
+              className="px-3 py-1.5 border border-gold-border/35 bg-surface text-text rounded-sm hover:bg-bg-alt disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {allVisibleSelected
+                ? 'ล้างที่เลือกในหน้านี้'
+                : `เลือกทั้งหมด (${selectableVisibleIds.length})`}
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(archivingProgress)}
+              onClick={handleExitSelectionMode}
+              className="px-3 py-1.5 border border-gold-border/35 bg-surface text-text rounded-sm hover:bg-bg-alt disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(archivingProgress) || selectedIds.length === 0}
+              onClick={() => void handleArchiveSelected()}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-brand text-brand-contrast font-medium rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Archive size={14} weight="light" />
+              <span>
+                {archivingProgress
+                  ? `กำลังบีบอัดรูปและจัดเก็บ ${archivingProgress.current}/${archivingProgress.total}...`
+                  : `จัดเก็บลงคลังทำเนียบ (${selectedIds.length})`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bottom-right action bar when order edits exist */}
-      {hasOrderDrafts && (
+      {!selectionMode && hasOrderDrafts && selectedTab !== 'archive' && (
         <div className="sticky bottom-4 z-30 flex justify-end">
           <div className="bg-surface-elevated border border-gold-border/40 rounded-sm shadow-editorial px-4 py-2.5 flex flex-wrap items-center gap-3 text-xs">
             <span className="text-text-muted">
@@ -2286,7 +3020,7 @@ export const AdminPeople: React.FC = () => {
                           </div>
 
                           <p className="text-[11px] text-text-muted">
-                            เพิ่มได้สูงสุด 5 รูป แสดงใต้ประวัติโดยสังเขป ระบบบีบอัดความละเอียดคมชัด (สูงสุด 1200px) เพื่อไม่ให้ภาพแตก
+                            เพิ่มได้สูงสุด 7 รูป แสดงใต้ประวัติโดยสังเขป ระบบบีบอัดความละเอียดคมชัด (สูงสุด 1200px) เพื่อไม่ให้ภาพแตก
                           </p>
 
                           {galleryPhotoError && (
@@ -2296,7 +3030,7 @@ export const AdminPeople: React.FC = () => {
                           )}
 
                           {galleryPhotosDraft.length > 0 && (
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                               {galleryPhotosDraft.map((photoItem, pIdx) => (
                                 <div
                                   key={photoItem.mediaId}
@@ -2743,6 +3477,102 @@ export const AdminPeople: React.FC = () => {
                                       </div>
                                     </div>
                                   )}
+
+                                  {/* 1 photo per achievement */}
+                                  <div className="pt-2 border-t border-gold-border/15 space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[11px] font-medium text-heading inline-flex items-center gap-1.5">
+                                        <Images size={13} weight="light" className="text-gold-text" />
+                                        <span>รูปภาพประกอบรางวัล (ไม่บังคับ · สูงสุด 1 รูป)</span>
+                                      </span>
+                                      {!ach.photo?.url && (
+                                        <label
+                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 border border-gold-border/35 bg-surface rounded-sm text-[11px] font-medium text-heading transition-colors ${
+                                            uploadingAchievementPhotoId === ach.id
+                                              ? 'opacity-50 cursor-not-allowed'
+                                              : 'hover:border-gold hover:text-accent cursor-pointer'
+                                          }`}
+                                        >
+                                          <Plus size={11} weight="bold" />
+                                          <span>
+                                            {uploadingAchievementPhotoId === ach.id
+                                              ? 'กำลังบีบอัดรูป...'
+                                              : 'เพิ่มรูปภาพรางวัล (1 รูป)'}
+                                          </span>
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            disabled={uploadingAchievementPhotoId === ach.id}
+                                            className="sr-only"
+                                            onChange={(e) => {
+                                              const files = e.target.files;
+                                              void handleSetAchievementPhoto(idx, files);
+                                              e.target.value = '';
+                                            }}
+                                          />
+                                        </label>
+                                      )}
+                                    </div>
+
+                                    {achievementPhotoError[ach.id] && (
+                                      <p className="text-[11px] text-error bg-error-bg/70 border border-error/25 px-2.5 py-1.5 rounded-sm">
+                                        {achievementPhotoError[ach.id]}
+                                      </p>
+                                    )}
+
+                                    {ach.photo?.url && (
+                                      <div className="flex items-center gap-3 p-2 bg-surface border border-gold-border/25 rounded-sm">
+                                        <div className="w-20 h-16 shrink-0 rounded-sm overflow-hidden bg-bg-alt border border-gold-border/20">
+                                          <img
+                                            src={ach.photo.url}
+                                            alt={ach.photo.alt || ach.titleTh || 'ภาพประกอบรางวัล'}
+                                            className="w-full h-full object-cover"
+                                          />
+                                        </div>
+                                        <div className="min-w-0 flex-1 space-y-1.5">
+                                          <p className="text-[10px] text-text-muted tabular-numbers">
+                                            {ach.photo.width && ach.photo.height
+                                              ? `${ach.photo.width}×${ach.photo.height} px · บีบอัดพร้อมบันทึก`
+                                              : 'บีบอัดพร้อมบันทึก'}
+                                          </p>
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <label
+                                              className={`inline-flex items-center gap-1 px-2 py-1 border border-gold-border/35 bg-surface-elevated rounded-sm text-[11px] text-heading transition-colors ${
+                                                uploadingAchievementPhotoId === ach.id
+                                                  ? 'opacity-50 cursor-not-allowed'
+                                                  : 'hover:border-gold hover:text-accent cursor-pointer'
+                                              }`}
+                                            >
+                                              <span>
+                                                {uploadingAchievementPhotoId === ach.id
+                                                  ? 'กำลังอัปโหลด...'
+                                                  : 'เปลี่ยนรูป'}
+                                              </span>
+                                              <input
+                                                type="file"
+                                                accept="image/*"
+                                                disabled={uploadingAchievementPhotoId === ach.id}
+                                                className="sr-only"
+                                                onChange={(e) => {
+                                                  const files = e.target.files;
+                                                  void handleSetAchievementPhoto(idx, files);
+                                                  e.target.value = '';
+                                                }}
+                                              />
+                                            </label>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoveAchievementPhoto(idx)}
+                                              className="inline-flex items-center gap-1 px-2 py-1 border border-error/25 text-error rounded-sm hover:bg-error-bg text-[11px] cursor-pointer"
+                                            >
+                                              <Trash size={11} />
+                                              <span>ลบรูป</span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
                                 </div>
                               ))}
                             </div>

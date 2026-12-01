@@ -419,7 +419,27 @@
       "subtitle": "",
       "roleFallback": "Student Union President",
       "emptyTitle": "No president records available yet",
-      "emptyHint": "Records of Student Union presidents for each academic year can be added via the Admin Portal."
+      "emptyHint": "Records of Student Union presidents for each academic year can be added via the Admin Portal.",
+      "archive": {
+        "eyebrowEn": "PERSONNEL ARCHIVE",
+        "eyebrowTh": "ARCHIVED DIRECTORY",
+        "title": "Student Union Personnel Archive",
+        "subtitle": "Historical record of Student Union executive board members and advisors across past academic years.",
+        "yearLabel": "Academic Year:",
+        "allYears": "All Academic Years",
+        "groupFilterAria": "Filter archived personnel groups",
+        "groupAll": "All",
+        "groupBoard": "Executive Board",
+        "groupAdvisor": "Advisors",
+        "boardNum": "01",
+        "boardHeading": "Student Union Executive Committee",
+        "boardEn": "Executive Board Archive",
+        "advisorNum": "02",
+        "advisorHeading": "Student Union Advisory Board",
+        "advisorEn": "Advisory Board Archive",
+        "countLabel": "{{count}} members",
+        "emptyFilter": "No archived personnel match the selected filters."
+      }
     }
   },
   "complaint": {
@@ -975,6 +995,7 @@
     "printProfile": "Print Profile",
     "previewModeBanner": "Admin Preview Mode (unpublished or draft visibility)",
     "viewPhotoAria": "View profile photo: {{title}} (image {{index}})",
+    "viewAwardPhotoAria": "View award photo: {{title}}",
     "photoCounter": "Photo {{current}} of {{total}}",
     "prevPhoto": "Previous photo",
     "nextPhoto": "Next photo",
