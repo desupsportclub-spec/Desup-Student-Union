@@ -603,3 +603,96 @@ h1, h2, h3, h4, h5, h6, .font-serif {
   }
 }
 
+/* Person Profile Drawer double gold border edge on desktop */
+.drawer-double-gold-edge {
+  border-left: 2px solid rgb(var(--gold));
+  box-shadow: inset 5px 0 0 0 rgb(var(--surface)), inset 6px 0 0 0 rgba(var(--gold-border), 0.35), -16px 0 40px -12px rgba(var(--shadow-rgb), 0.32);
+}
+
+@media (max-width: 639px) {
+  .drawer-double-gold-edge {
+    border-left: none;
+    border-top: 2px solid rgb(var(--gold));
+    box-shadow: inset 0 5px 0 0 rgb(var(--surface)), inset 0 6px 0 0 rgba(var(--gold-border), 0.35);
+  }
+}
+
+/* =====================================================================
+ * A4 Print Stylesheet (Person Profile)
+ * ===================================================================== */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 16mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 11pt !important;
+    line-height: 1.5 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  header:not(.person-profile-print-section),
+  nav:not(.person-profile-print-section),
+  footer:not(.person-profile-print-section),
+  .print-hide,
+  [data-sonner-toaster],
+  [aria-label*="Announcement"],
+  .chamfered-frame-outer {
+    display: none !important;
+  }
+
+  .person-profile-drawer-backdrop {
+    display: none !important;
+  }
+
+  .person-profile-drawer-shell,
+  .person-profile-drawer-sheet,
+  .person-profile-drawer-body {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    transform: none !important;
+  }
+
+  .person-profile-print-root {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .person-profile-print-root * {
+    color: #111111 !important;
+    border-color: #cccccc !important;
+    background: transparent !important;
+    -webkit-text-fill-color: #111111 !important;
+    box-shadow: none !important;
+  }
+
+  .person-profile-print-root img {
+    filter: none !important;
+  }
+
+  .person-profile-print-section {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+

@@ -4,7 +4,9 @@
  */
 
 import React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { EnvelopeSimple, X } from '@phosphor-icons/react';
 import { SectionEyebrow, CornerBracket } from '../components/common/Ornament';
 import { SeoHead } from '../components/common/SeoHead';
 import { useSiteSettings } from '../context/SiteSettingsContext';
@@ -16,9 +18,20 @@ export const Contact: React.FC = () => {
   const { t } = useTranslation();
   const { lang } = useLanguage();
   const { contactInfo } = useSiteSettings();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const rawSubject = searchParams.get('subject')?.trim() || '';
+  const safeSubject = rawSubject.slice(0, 160);
 
   const addressText = pickL10n(contactInfo.address, contactInfo.addressEn, lang).text;
   const facebookText = pickL10n(contactInfo.facebook, contactInfo.facebookEn, lang).text;
+  const emailAddr = contactInfo.email || SITE_CONFIG.contact.email;
+
+  const handleClearSubject = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('subject');
+    setSearchParams(next, { replace: true });
+  };
 
   return (
     <div className="max-w-[1240px] mx-auto px-4 sm:px-6 md:px-12 py-6 sm:py-10 space-y-8 sm:space-y-12">
@@ -34,6 +47,37 @@ export const Contact: React.FC = () => {
           {t('contact.subtitle')}
         </p>
       </div>
+
+      {safeSubject && (
+        <div className="max-w-3xl mx-auto p-4 sm:p-5 bg-surface border border-gold-border/45 rounded-sm shadow-editorial-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <span className="text-[11px] uppercase tracking-[0.16em] text-gold-text font-semibold block">
+              {t('contact.prefillTitle')}
+            </span>
+            <p className="font-[family-name:var(--font-sarabun)] text-base font-bold text-heading break-words">
+              {safeSubject}
+            </p>
+            <p className="text-xs text-text-muted">{t('contact.prefillDesc')}</p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={`mailto:${encodeURIComponent(emailAddr)}?subject=${encodeURIComponent(safeSubject)}`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-brand text-brand-contrast hover:bg-brand-hover text-xs font-medium rounded-sm transition-colors"
+            >
+              <EnvelopeSimple size={14} weight="light" />
+              <span>{t('contact.sendEmailAction')}</span>
+            </a>
+            <button
+              type="button"
+              onClick={handleClearSubject}
+              aria-label={t('contact.clearPrefill')}
+              className="p-2 border border-gold-border/35 rounded-sm text-text-muted hover:text-heading hover:border-gold transition-colors cursor-pointer"
+            >
+              <X size={14} weight="light" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
         {/* คอลัมน์ซ้าย: ข้อมูลการติดต่อ */}

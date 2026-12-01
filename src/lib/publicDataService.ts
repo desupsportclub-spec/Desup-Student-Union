@@ -14,7 +14,7 @@ import {
   getDocFromCache,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { NewsItem, BannerItem, EventItem, PersonItem, DownloadItem, Cohort, Alumni, SongItem } from '../types';
+import { NewsItem, BannerItem, EventItem, PersonItem, PersonProfile, DownloadItem, Cohort, Alumni, SongItem } from '../types';
 
 const CACHE_TTL_MS = 60_000; // 1 minute fresh window before background refresh
 
@@ -50,6 +50,9 @@ const alumniCohortInFlight = new Map<string, Promise<Alumni[]>>();
 
 let songsCache: CacheEntry<SongItem[]> | null = null;
 let songsInFlight: Promise<SongItem[]> | null = null;
+
+const personProfileCache = new Map<string, CacheEntry<PersonProfile | null>>();
+const personProfileInFlight = new Map<string, Promise<PersonProfile | null>>();
 
 function buildNewsSignature(items: NewsItem[]): string {
   return items
@@ -131,6 +134,10 @@ export function getCachedAlumniByCohortSync(cohortId: string): Alumni[] | null {
 
 export function getCachedSongsSync(): SongItem[] | null {
   return songsCache?.data ?? null;
+}
+
+export function getCachedPersonProfileSync(personId: string): PersonProfile | null | undefined {
+  return personProfileCache.get(personId)?.data;
 }
 
 /**
@@ -986,8 +993,142 @@ async function fetchFreshSongs(onUpdate?: (items: SongItem[]) => void): Promise<
   }
 }
 
+function sanitizePublicPersonProfile(raw: PersonProfile): PersonProfile | null {
+  if (!raw.published || !raw.consent?.publishProfile) {
+    return null;
+  }
+  return {
+    ...raw,
+    career: Array.isArray(raw.career) ? raw.career : [],
+    achievements: Array.isArray(raw.achievements) ? raw.achievements : [],
+    adviseOn: Array.isArray(raw.adviseOn) ? raw.adviseOn : [],
+    skills: Array.isArray(raw.skills) ? raw.skills : [],
+    contacts: raw.consent?.publishContacts ? raw.contacts || {} : {},
+  };
+}
+
+function buildPersonProfileSignature(profile: PersonProfile | null): string {
+  if (!profile) return 'null';
+  const updatedStr =
+    typeof profile.updatedAt === 'string'
+      ? profile.updatedAt
+      : profile.updatedAt && typeof (profile.updatedAt as { toMillis?: () => number }).toMillis === 'function'
+      ? String((profile.updatedAt as { toMillis: () => number }).toMillis())
+      : '';
+  return `${profile.personId}:${profile.published ? 1 : 0}:${profile.consent?.publishContacts ? 1 : 0}:${
+    profile.career.length
+  }:${profile.achievements.length}:${updatedStr}`;
+}
+
+/**
+ * Fetch a single public PersonProfile by personId with memory cache,
+ * IndexedDB cache-first hydration, SWR background refresh, and consent gate enforcement.
+ */
+export async function loadPersonProfile(
+  personId: string,
+  onUpdate?: (profile: PersonProfile | null) => void,
+  forceRefresh = false
+): Promise<PersonProfile | null> {
+  if (!personId) {
+    onUpdate?.(null);
+    return null;
+  }
+
+  const now = Date.now();
+  const cached = personProfileCache.get(personId);
+  if (!forceRefresh && cached) {
+    onUpdate?.(cached.data);
+    if (now - cached.fetchedAt < CACHE_TTL_MS) {
+      return cached.data;
+    }
+    void fetchFreshPersonProfile(personId, onUpdate);
+    return cached.data;
+  }
+
+  return fetchFreshPersonProfile(personId, onUpdate);
+}
+
+async function fetchFreshPersonProfile(
+  personId: string,
+  onUpdate?: (profile: PersonProfile | null) => void
+): Promise<PersonProfile | null> {
+  const existing = personProfileInFlight.get(personId);
+  if (existing) {
+    const res = await existing;
+    onUpdate?.(res);
+    return res;
+  }
+
+  const profileRef = doc(db, 'peopleProfiles', personId);
+
+  const req = (async () => {
+    const prevCache = personProfileCache.get(personId);
+    if (!prevCache && onUpdate) {
+      try {
+        const cachedDoc = await getDocFromCache(profileRef);
+        if (cachedDoc.exists()) {
+          const sanitized = sanitizePublicPersonProfile({
+            personId: cachedDoc.id,
+            ...cachedDoc.data(),
+          } as PersonProfile);
+          personProfileCache.set(personId, {
+            data: sanitized,
+            signature: buildPersonProfileSignature(sanitized),
+            fetchedAt: 0,
+          });
+          onUpdate(sanitized);
+        }
+      } catch {
+        // Ignore IndexedDB cache miss
+      }
+    }
+
+    const snap = await getDoc(profileRef);
+    const fresh = snap.exists()
+      ? sanitizePublicPersonProfile({
+          personId: snap.id,
+          ...snap.data(),
+        } as PersonProfile)
+      : null;
+
+    const sig = buildPersonProfileSignature(fresh);
+    const prev = personProfileCache.get(personId);
+    const changed = !prev || prev.signature !== sig;
+    personProfileCache.set(personId, {
+      data: fresh,
+      signature: sig,
+      fetchedAt: Date.now(),
+    });
+    if (changed) onUpdate?.(fresh);
+    return fresh;
+  })();
+
+  personProfileInFlight.set(personId, req);
+  try {
+    return await req;
+  } finally {
+    personProfileInFlight.delete(personId);
+  }
+}
+
+export function prefetchPersonProfile(personId?: string): void {
+  if (!personId) return;
+  void loadPersonProfile(personId).catch(() => {});
+}
+
 export function invalidatePublicDataCache(
-  target: 'news' | 'banners' | 'events' | 'people' | 'downloads' | 'cohorts' | 'alumni' | 'songs' | 'all' = 'all'
+  target:
+    | 'news'
+    | 'banners'
+    | 'events'
+    | 'people'
+    | 'peopleProfiles'
+    | 'downloads'
+    | 'cohorts'
+    | 'alumni'
+    | 'songs'
+    | 'all' = 'all',
+  personId?: string
 ): void {
   if (target === 'news' || target === 'all') newsCache = null;
   if (target === 'banners' || target === 'all') bannersCache = null;
@@ -995,6 +1136,13 @@ export function invalidatePublicDataCache(
   if (target === 'people' || target === 'all') {
     peopleCache = null;
     presidentCandidatesCache = null;
+  }
+  if (target === 'peopleProfiles' || target === 'all') {
+    if (personId && target === 'peopleProfiles') {
+      personProfileCache.delete(personId);
+    } else {
+      personProfileCache.clear();
+    }
   }
   if (target === 'downloads' || target === 'all') downloadsCache = null;
   if (target === 'cohorts' || target === 'all') cohortsCache = null;

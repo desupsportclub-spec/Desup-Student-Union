@@ -101,11 +101,16 @@
         "nameEn": { "type": "string", "maxLength": 200 },
         "role": { "type": "string", "enum": ["board", "advisor", "president"] },
         "advisorGroup": { "type": "string", "enum": ["executive", "teacher", "experienced_student"] },
+        "advisorType": { "type": "string", "enum": ["teacher", "student"] },
+        "headline": { "type": "object" },
+        "hasProfile": { "type": "boolean" },
+        "experienceYears": { "type": "number" },
         "position": { "type": "string", "maxLength": 200 },
         "positionEn": { "type": "string", "maxLength": 200 },
         "grade": { "type": "string", "maxLength": 50 },
         "gradeEn": { "type": "string", "maxLength": 50 },
         "yearTH": { "type": "string", "maxLength": 10 },
+        "photo": { "type": "object" },
         "photoUrl": { "type": "string", "maxLength": 2000000 },
         "quote": { "type": "string", "maxLength": 1000 },
         "quoteEn": { "type": "string", "maxLength": 1000 },
@@ -114,6 +119,35 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["name", "role", "position"]
+    },
+    "PersonProfile": {
+      "title": "PersonProfile",
+      "description": "Detailed biography, career timeline, achievements, skills, advisory topics, and PDPA consent for an advisor or personnel member",
+      "type": "object",
+      "properties": {
+        "personId": { "type": "string", "maxLength": 128 },
+        "bio": { "type": "object" },
+        "quote": { "type": "object" },
+        "sinceYearTH": { "type": "number" },
+        "career": { "type": "array" },
+        "achievements": { "type": "array" },
+        "adviseOn": { "type": "array" },
+        "skills": { "type": "array" },
+        "contacts": { "type": "object" },
+        "consent": { "type": "object" },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["personId", "career", "achievements", "adviseOn", "skills", "consent", "published", "updatedAt"]
+    },
+    "PersonProfileConsentPrivate": {
+      "title": "PersonProfileConsentPrivate",
+      "description": "Confidential PDPA consent evidence note for a person profile, readable and writable only by admins",
+      "type": "object",
+      "properties": {
+        "evidenceNote": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      }
     },
     "Complaint": {
       "title": "Complaint",
@@ -315,6 +349,8 @@
     "/downloads/{id}": { "schema": "Download", "description": "Downloadable forms and regulations" },
     "/downloads/{id}/chunks/{chunkId}": { "schema": "DownloadChunk", "description": "Chunked file payload for large PDFs/documents" },
     "/people/{id}": { "schema": "Person", "description": "Council board, advisors, and presidents" },
+    "/peopleProfiles/{personId}": { "schema": "PersonProfile", "description": "Detailed public advisor biography, career timeline, achievements, and PDPA-gated social contacts" },
+    "/peopleProfiles/{personId}/private/consent": { "schema": "PersonProfileConsentPrivate", "description": "Private PDPA consent evidence notes readable and writable only by admins" },
     "/complaints/{trackingCode}": { "schema": "Complaint", "description": "Public complaint records indexed by tracking code" },
     "/complaints/{trackingCode}/private/contact": { "schema": { "$ref": "object" }, "description": "Private contact info for complaint, viewable only by admins" },
     "/complaints/{trackingCode}/private/attachments": { "schema": { "$ref": "object" }, "description": "Private uploaded photos for complaint, viewable only by admins" },

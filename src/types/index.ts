@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { Timestamp } from 'firebase/firestore';
+
 export interface ImageAsset {
   url: string;
   width?: number;
@@ -120,12 +122,71 @@ export type PersonRole = 'board' | 'advisor' | 'president';
 
 export type AdvisorGroup = 'executive' | 'teacher' | 'experienced_student';
 
+export type AdvisorType = 'teacher' | 'student';
+
+export type ProfileLevel =
+  | 'school'
+  | 'district'
+  | 'province'
+  | 'region'
+  | 'national'
+  | 'international';
+
+export interface CareerEntry {
+  id: string;
+  fromYearTH: number;
+  toYearTH?: number;
+  role: L10n;
+  organization: L10n;
+  description?: L10n;
+  highlights?: L10n[];
+}
+
+export interface Achievement {
+  id: string;
+  title: L10n;
+  yearTH: number;
+  level?: ProfileLevel;
+  note?: L10n;
+}
+
+export interface PersonProfileConsent {
+  publishProfile: boolean;
+  publishContacts: boolean;
+  basis: 'self' | 'admin_recorded';
+  consentedAt: Timestamp | string;
+}
+
+export interface PersonProfile {
+  personId: string;
+  bio?: L10n;
+  quote?: L10n;
+  sinceYearTH?: number;
+  career: CareerEntry[];
+  achievements: Achievement[];
+  adviseOn: L10n[];
+  skills: L10n[];
+  contacts?: AlumniContacts;
+  consent: PersonProfileConsent;
+  published: boolean;
+  updatedAt: Timestamp | string;
+}
+
+export interface PersonProfileConsentPrivate {
+  evidenceNote?: string;
+  updatedAt?: Timestamp | string;
+}
+
 export interface PersonItem {
   id?: string;
   name: string;
   nameEn?: string;
   role: PersonRole;
   advisorGroup?: AdvisorGroup;
+  advisorType?: AdvisorType;
+  headline?: L10n;
+  hasProfile?: boolean;
+  experienceYears?: number;
   position: string;
   positionEn?: string;
   grade?: string; // เช่น มัธยมศึกษาปีที่ 6/1

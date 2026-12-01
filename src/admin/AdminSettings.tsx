@@ -15,6 +15,7 @@ import { playAlert } from '../lib/alertSound';
 import { usePendingComplaints } from './ComplaintAlertsContext';
 import { seedSampleAlumniData } from '../lib/alumniSeed';
 import { seedSampleSongsData } from '../lib/songsSeed';
+import { seedSampleAdvisorsData } from '../lib/advisorsSeed';
 
 const DEFAULT_HEADLINE = '"พวกเราพร้อมเป็นตัวแทนและรับฟังทุกเสียงของเพื่อนนักเรียนสาธิต มพ."';
 const DEFAULT_MESSAGE =
@@ -58,6 +59,7 @@ export const AdminSettings: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [seedingAlumni, setSeedingAlumni] = useState(false);
   const [seedingSongs, setSeedingSongs] = useState(false);
+  const [seedingAdvisors, setSeedingAdvisors] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [inlineSavedNotice, setInlineSavedNotice] = useState<string | null>(null);
   const [successModalTitle, setSuccessModalTitle] = useState('');
@@ -783,6 +785,38 @@ export const AdminSettings: React.FC = () => {
           className="px-4 py-2 border border-gold text-heading hover:bg-brand hover:text-brand-contrast text-xs font-medium rounded-sm transition-colors shrink-0 disabled:opacity-50"
         >
           {seedingSongs ? 'กำลังเติมข้อมูล...' : 'เติมข้อมูลตัวอย่างบทเพลง'}
+        </button>
+      </div>
+
+      {/* Part 8: Seed Sample Advisors & Detailed Profiles */}
+      <div className="bg-surface-elevated p-6 border border-gold-border/20 rounded-sm shadow-editorial-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-base font-semibold text-heading">
+            ข้อมูลตัวอย่างที่ปรึกษาและประวัติโดยละเอียด (Demo Seed)
+          </h2>
+          <p className="text-xs text-text-muted mt-0.5">
+            สร้างที่ปรึกษาตัวอย่าง 5 ท่าน (ฝ่ายครู 2 ท่าน + ฝ่ายนักเรียน 3 ท่าน) พร้อมประวัติการทำงาน ผลงาน ทักษะ และสิทธิ์ PDPA เพื่อทดสอบหน้า /about/advisors
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={seedingAdvisors}
+          onClick={async () => {
+            setErrorMsg(null);
+            setSeedingAdvisors(true);
+            try {
+              const res = await seedSampleAdvisorsData();
+              setSuccessModalTitle(`เติมข้อมูลตัวอย่างที่ปรึกษาแล้ว (${res.advisors} ท่าน · ประวัติเต็ม ${res.profiles} ชุด)`);
+            } catch (err) {
+              console.error('Seed sample advisors failed:', err);
+              setErrorMsg('ไม่สามารถเติมข้อมูลตัวอย่างที่ปรึกษาได้ กรุณาตรวจสอบสิทธิ์ผู้ดูแลและกฎ Firestore');
+            } finally {
+              setSeedingAdvisors(false);
+            }
+          }}
+          className="px-4 py-2 border border-gold text-heading hover:bg-brand hover:text-brand-contrast text-xs font-medium rounded-sm transition-colors shrink-0 disabled:opacity-50"
+        >
+          {seedingAdvisors ? 'กำลังเติมข้อมูล...' : 'เติมข้อมูลตัวอย่างที่ปรึกษา'}
         </button>
       </div>
 

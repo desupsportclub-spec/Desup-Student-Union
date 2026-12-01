@@ -370,7 +370,32 @@
       "eyebrowEn": "ADVISORY BOARD",
       "eyebrowTh": "ADVISORS",
       "title": "Student Union Advisory Board",
-      "subtitle": "",
+      "subtitle": "Experienced faculty mentors and student advisors guiding the Student Union with institutional continuity.",
+      "filterAria": "Filter advisor groups",
+      "filterAll": "All",
+      "filterTeacher": "Faculty",
+      "filterStudent": "Student Advisors",
+      "groupsTwo": {
+        "teacher": {
+          "num": "01",
+          "title": "Faculty Advisors",
+          "enLabel": "Faculty Advisors",
+          "shortBadge": "Faculty Advisor"
+        },
+        "student": {
+          "num": "02",
+          "title": "Student Advisors",
+          "enLabel": "Experienced Student Advisors",
+          "shortBadge": "Student Advisor"
+        }
+      },
+      "experienceYears_one": "{{count}} academic year experience",
+      "experienceYears_other": "{{count}} academic years experience",
+      "readProfile": "View Profile",
+      "readProfileAria": "View profile of {{name}}",
+      "emptyAllTitle": "No advisor profiles available yet",
+      "emptyAllDesc": "Advisory board members will appear here once published by an administrator.",
+      "emptyFilterTitle": "No advisors match the selected filter",
       "groups": {
         "executive": {
           "label": "Executive Advisory Committee",
@@ -548,7 +573,11 @@
     "emailLabel": "Email:",
     "facebookLabel": "Facebook Page:",
     "mapHeading": "School Location Map",
-    "mapTitle": "Map of Demonstration School, University of Phayao"
+    "mapTitle": "Map of Demonstration School, University of Phayao",
+    "prefillTitle": "Inquiry Subject",
+    "prefillDesc": "You can email or message our official Facebook page directly referencing this subject.",
+    "sendEmailAction": "Send Email with Subject",
+    "clearPrefill": "Clear"
   },
   "notFound": {
     "title": "Page Not Found",
@@ -896,5 +925,47 @@
     "clearFilter": "Show All Songs",
     "loadError": "Could not load school songs right now. Please try again.",
     "retryBtn": "Retry"
+  },
+  "personProfile": {
+    "drawerAria": "Advisor Profile & Career History",
+    "eyebrowEn": "ADVISOR PROFILE",
+    "eyebrowTh": "BIO & RECORD",
+    "closeAria": "Close profile drawer",
+    "breadcrumbAdvisors": "Advisory Board",
+    "notFoundTitle": "Detailed Profile Unavailable",
+    "notFoundDesc": "This advisor does not have a published detailed profile yet.",
+    "backToAdvisors": "← Back to Advisory Board",
+    "sinceYear": "Serving since Academic Year {{year}}",
+    "present": "Present",
+    "stats": {
+      "yearsWorked": "Academic Years",
+      "careerEntries": "Roles & Projects",
+      "achievements": "Awards & Honors"
+    },
+    "sections": {
+      "about": "About",
+      "career": "Career Path",
+      "achievements": "Achievements & Awards",
+      "adviseOn": "Advises On",
+      "skills": "Skills",
+      "contact": "Contact & Coordination"
+    },
+    "levels": {
+      "school": "School Level",
+      "district": "District Level",
+      "province": "Provincial Level",
+      "region": "Regional Level",
+      "national": "National Level",
+      "international": "International Level"
+    },
+    "contactViaUnionCta": "Contact via the Student Organization",
+    "contactSubjectTemplate": "Advisor Inquiry: {{name}}",
+    "privateContactsHeading": "Direct Channels",
+    "prevPerson": "Previous",
+    "nextPerson": "Next",
+    "copyLink": "Copy Link",
+    "linkCopied": "Copied",
+    "printProfile": "Print Profile",
+    "previewModeBanner": "Admin Preview Mode (unpublished or draft visibility)"
   }
 }

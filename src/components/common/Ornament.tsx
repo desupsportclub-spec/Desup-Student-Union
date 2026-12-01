@@ -272,3 +272,63 @@ export const ManuscriptBorder: React.FC<ManuscriptBorderProps> = ({
   );
 };
 
+/**
+ * Self-drawing vertical Thai golden vine axis for Career Path timelines
+ */
+export const VineLine: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const prefersReduced = useReducedMotion();
+
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 20 200"
+      preserveAspectRatio="none"
+      fill="none"
+      className={`pointer-events-none select-none text-gold ${className}`}
+    >
+      <motion.path
+        d="M10 0 C12.5 28, 7.5 56, 10 86 C12.5 116, 7.5 152, 10 200"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeOpacity="0.65"
+        strokeLinecap="round"
+        initial={prefersReduced ? false : { pathLength: 0, opacity: 0.35 }}
+        whileInView={{ pathLength: 1, opacity: 1 }}
+        viewport={{ once: true, amount: 0.1 }}
+        transition={{ duration: prefersReduced ? 0 : 0.9, ease: [0.22, 1, 0.36, 1] }}
+      />
+      <motion.path
+        d="M10 38 C15 35, 16 30, 12 28 C10.5 31, 10 35, 10 38 Z"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeOpacity="0.6"
+        initial={prefersReduced ? false : { pathLength: 0, opacity: 0 }}
+        whileInView={{ pathLength: 1, opacity: 0.85 }}
+        viewport={{ once: true, amount: 0.2 }}
+        transition={{ duration: prefersReduced ? 0 : 0.6, delay: 0.2 }}
+      />
+      <motion.path
+        d="M10 108 C5 105, 4 100, 8 98 C9.5 101, 10 105, 10 108 Z"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeOpacity="0.6"
+        initial={prefersReduced ? false : { pathLength: 0, opacity: 0 }}
+        whileInView={{ pathLength: 1, opacity: 0.85 }}
+        viewport={{ once: true, amount: 0.2 }}
+        transition={{ duration: prefersReduced ? 0 : 0.6, delay: 0.35 }}
+      />
+      <motion.path
+        d="M10 166 C15 163, 16 158, 12 156 C10.5 159, 10 163, 10 166 Z"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeOpacity="0.6"
+        initial={prefersReduced ? false : { pathLength: 0, opacity: 0 }}
+        whileInView={{ pathLength: 1, opacity: 0.85 }}
+        viewport={{ once: true, amount: 0.2 }}
+        transition={{ duration: prefersReduced ? 0 : 0.6, delay: 0.45 }}
+      />
+    </svg>
+  );
+};
+
+

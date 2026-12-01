@@ -3,18 +3,97 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
-import { collection, getDocs, getDocsFromCache, doc, setDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  collection,
+  getDocs,
+  getDocsFromCache,
+  getDoc,
+  doc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  Plus,
+  Trash,
+  ShieldCheck,
+  Briefcase,
+  Trophy,
+} from '@phosphor-icons/react';
 import { db } from '../lib/firebase';
-import { PersonItem, PersonRole, AdvisorGroup, ImageAsset } from '../types';
+import {
+  PersonItem,
+  PersonRole,
+  AdvisorGroup,
+  AdvisorType,
+  ImageAsset,
+  L10n,
+  CareerEntry,
+  Achievement,
+  ProfileLevel,
+  PersonProfile,
+  PersonProfileConsentPrivate,
+  AlumniContacts,
+  AlumniContactPlatform,
+} from '../types';
 import { ImageUploader } from '../components/common/ImageUploader';
 import { useSiteSettings } from '../context/SiteSettingsContext';
-import { ADVISOR_GROUPS, getAdvisorGroupLabel, resolveAdvisorGroup } from '../config/site';
+import { resolveAdvisorGroup } from '../config/site';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
 import { getCachedPeopleSync, invalidatePublicDataCache } from '../lib/publicDataService';
 import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
+import { computeUniqueCareerYears, resolveAdvisorType } from '../lib/personProfileUtils';
+import { normalizeContactsByConsent, sanitizeSocialContact } from '../lib/socialSanitize';
+import { PersonProfileDrawer } from '../components/common/PersonProfileDrawer';
+
+interface CareerFormItem {
+  id: string;
+  fromYearTH: string;
+  toYearTH: string;
+  roleTh: string;
+  roleEn: string;
+  orgTh: string;
+  orgEn: string;
+  descTh: string;
+  descEn: string;
+  highlightsTh: string;
+  highlightsEn: string;
+}
+
+interface AchievementFormItem {
+  id: string;
+  titleTh: string;
+  titleEn: string;
+  yearTH: string;
+  level: ProfileLevel;
+  noteTh: string;
+  noteEn: string;
+}
+
+const ACHIEVEMENT_LEVEL_OPTIONS: { id: ProfileLevel; label: string }[] = [
+  { id: 'school', label: 'ระดับโรงเรียน' },
+  { id: 'district', label: 'ระดับอำเภอ / เขตพื้นที่' },
+  { id: 'province', label: 'ระดับจังหวัด' },
+  { id: 'region', label: 'ระดับภูมิภาค' },
+  { id: 'national', label: 'ระดับชาติ' },
+  { id: 'international', label: 'ระดับนานาชาติ' },
+];
+
+const CONTACT_PLATFORMS: { key: AlumniContactPlatform; label: string; placeholder: string }[] = [
+  { key: 'instagram', label: 'Instagram', placeholder: '@username หรือ https://instagram.com/...' },
+  { key: 'facebook', label: 'Facebook', placeholder: 'username หรือ https://facebook.com/...' },
+  { key: 'line', label: 'LINE', placeholder: 'LINE ID หรือ https://line.me/ti/p/~...' },
+  { key: 'tiktok', label: 'TikTok', placeholder: '@username หรือ https://tiktok.com/@...' },
+];
+
+function createLocalEntryId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
 
 function sortPeopleList(items: PersonItem[]): PersonItem[] {
   return [...items].sort((a, b) => (a.order || 999) - (b.order || 999));
@@ -25,6 +104,55 @@ function isOversizedPersonPhoto(item: PersonItem): boolean {
   const hasDupDataUrl = Boolean(item.photoUrl && item.photoUrl.startsWith('data:'));
   const isTooLargeDataUrl = url.startsWith('data:image/') && url.length > 420_000;
   return hasDupDataUrl || isTooLargeDataUrl;
+}
+
+function buildL10nOptional(th: string, en: string): L10n | undefined {
+  const t = th.trim();
+  const e = en.trim();
+  if (!t && !e) return undefined;
+  return { th: t, ...(e ? { en: e } : {}) };
+}
+
+function parseHighlights(thText: string, enText: string): L10n[] {
+  const thLines = thText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const enLines = enText
+    .split('\n')
+    .map((l) => l.trim());
+  return thLines.slice(0, 15).map((line, i) => ({
+    th: line.slice(0, 300),
+    ...(enLines[i] ? { en: enLines[i].slice(0, 300) } : {}),
+  }));
+}
+
+function careerToFormItem(entry: CareerEntry): CareerFormItem {
+  return {
+    id: entry.id || createLocalEntryId('career'),
+    fromYearTH: String(entry.fromYearTH || ''),
+    toYearTH: entry.toYearTH ? String(entry.toYearTH) : '',
+    roleTh: entry.role?.th || '',
+    roleEn: entry.role?.en || '',
+    orgTh: entry.organization?.th || '',
+    orgEn: entry.organization?.en || '',
+    descTh: entry.description?.th || '',
+    descEn: entry.description?.en || '',
+    highlightsTh: (entry.highlights || []).map((h) => h.th || '').filter(Boolean).join('\n'),
+    highlightsEn: (entry.highlights || []).map((h) => h.en || '').join('\n').trimEnd(),
+  };
+}
+
+function achievementToFormItem(ach: Achievement): AchievementFormItem {
+  return {
+    id: ach.id || createLocalEntryId('ach'),
+    titleTh: ach.title?.th || '',
+    titleEn: ach.title?.en || '',
+    yearTH: String(ach.yearTH || ''),
+    level: ach.level || 'school',
+    noteTh: ach.note?.th || '',
+    noteEn: ach.note?.en || '',
+  };
 }
 
 export const AdminPeople: React.FC = () => {
@@ -44,19 +172,82 @@ export const AdminPeople: React.FC = () => {
   const [orderDrafts, setOrderDrafts] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
 
-  // ฟิลด์ข้อมูลฟอร์ม 2 ภาษา
+  // Modal Tabs & Language
+  const [modalTab, setModalTab] = useState<'basic' | 'profile'>('basic');
   const [editLang, setEditLang] = useState<AdminLangMode>('th');
+
+  // Basic Tab fields
   const [name, setName] = useState('');
   const [nameEn, setNameEn] = useState('');
   const [role, setRole] = useState<PersonRole>('board');
+  const [advisorType, setAdvisorType] = useState<AdvisorType>('teacher');
   const [advisorGroup, setAdvisorGroup] = useState<AdvisorGroup>('teacher');
   const [position, setPosition] = useState('');
   const [positionEn, setPositionEn] = useState('');
+  const [grade, setGrade] = useState('');
+  const [gradeEn, setGradeEn] = useState('');
+  const [headlineTh, setHeadlineTh] = useState('');
+  const [headlineEn, setHeadlineEn] = useState('');
   const [yearTH, setYearTH] = useState(academicYearTH);
   const [order, setOrder] = useState(1);
   const [photo, setPhoto] = useState<ImageAsset>({ url: '', alt: '' });
+
+  // Detailed Profile Tab fields (Advisor)
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileExists, setProfileExists] = useState(false);
+  const [profileTouched, setProfileTouched] = useState(false);
+  const [profilePublished, setProfilePublished] = useState(false);
+  const [publishProfile, setPublishProfile] = useState(false);
+  const [publishContacts, setPublishContacts] = useState(false);
+  const [consentBasis, setConsentBasis] = useState<'admin_recorded' | 'self'>('admin_recorded');
+  const [consentedAt, setConsentedAt] = useState('');
+  const [evidenceNote, setEvidenceNote] = useState('');
+  const [sinceYearTH, setSinceYearTH] = useState('');
+  const [bioTh, setBioTh] = useState('');
+  const [bioEn, setBioEn] = useState('');
+  const [profileQuoteTh, setProfileQuoteTh] = useState('');
+  const [profileQuoteEn, setProfileQuoteEn] = useState('');
+  const [careerDraft, setCareerDraft] = useState<CareerFormItem[]>([]);
+  const [achievementsDraft, setAchievementsDraft] = useState<AchievementFormItem[]>([]);
+  const [adviseOnDraft, setAdviseOnDraft] = useState<L10n[]>([]);
+  const [newAdviseTh, setNewAdviseTh] = useState('');
+  const [newAdviseEn, setNewAdviseEn] = useState('');
+  const [skillsDraft, setSkillsDraft] = useState<L10n[]>([]);
+  const [newSkillTh, setNewSkillTh] = useState('');
+  const [newSkillEn, setNewSkillEn] = useState('');
+  const [contactsDraft, setContactsDraft] = useState<AlumniContacts>({});
+  const [showProfilePreview, setShowProfilePreview] = useState(false);
+
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const profileFetchSeqRef = useRef(0);
+
+  const resetProfileDraft = () => {
+    setProfileLoading(false);
+    setProfileExists(false);
+    setProfileTouched(false);
+    setProfilePublished(false);
+    setPublishProfile(false);
+    setPublishContacts(false);
+    setConsentBasis('admin_recorded');
+    setConsentedAt('');
+    setEvidenceNote('');
+    setSinceYearTH('');
+    setBioTh('');
+    setBioEn('');
+    setProfileQuoteTh('');
+    setProfileQuoteEn('');
+    setCareerDraft([]);
+    setAchievementsDraft([]);
+    setAdviseOnDraft([]);
+    setNewAdviseTh('');
+    setNewAdviseEn('');
+    setSkillsDraft([]);
+    setNewSkillTh('');
+    setNewSkillEn('');
+    setContactsDraft({});
+    setShowProfilePreview(false);
+  };
 
   const fetchPeople = async (showSpinnerIfEmpty = true) => {
     setLoadError(null);
@@ -89,7 +280,7 @@ export const AdminPeople: React.FC = () => {
       });
       setPeople(sortPeopleList(list));
     } catch (err) {
-      console.warn("Could not fetch people:", err);
+      console.warn('Could not fetch people:', err);
       if (!hasShownData) {
         setLoadError('ไม่สามารถโหลดข้อมูลบุคลากรได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
       }
@@ -103,40 +294,457 @@ export const AdminPeople: React.FC = () => {
   }, []);
 
   const handleOpenCreate = () => {
+    profileFetchSeqRef.current += 1;
     setEditingItem(null);
+    setModalTab('basic');
     setEditLang('th');
     setFormError(null);
     setName('');
     setNameEn('');
     setRole(selectedRole);
-    setAdvisorGroup('executive');
+    setAdvisorType('teacher');
+    setAdvisorGroup('teacher');
     setPosition(selectedRole === 'president' ? 'นายกองค์การนักเรียน' : '');
     setPositionEn(selectedRole === 'president' ? 'Student Union President' : '');
+    setGrade('');
+    setGradeEn('');
+    setHeadlineTh('');
+    setHeadlineEn('');
     setYearTH(academicYearTH);
-    setOrder(people.filter(p => p.role === selectedRole).length + 1);
+    setOrder(people.filter((p) => p.role === selectedRole).length + 1);
     setPhoto({ url: '', alt: '' });
+    resetProfileDraft();
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (item: PersonItem) => {
+    const reqSeq = ++profileFetchSeqRef.current;
     setEditingItem(item);
+    setModalTab('basic');
     setEditLang('th');
     setFormError(null);
     setName(item.name);
     setNameEn(item.nameEn || '');
     setRole(item.role);
+    const resolvedType = resolveAdvisorType(item);
+    setAdvisorType(resolvedType);
     setAdvisorGroup(resolveAdvisorGroup(item));
     setPosition(item.position);
     setPositionEn(item.positionEn || '');
+    setGrade(item.grade || '');
+    setGradeEn(item.gradeEn || '');
+    setHeadlineTh(item.headline?.th || '');
+    setHeadlineEn(item.headline?.en || '');
     setYearTH(item.yearTH || academicYearTH);
     setOrder(item.order || 1);
     setPhoto(item.photo || (item.photoUrl ? { url: item.photoUrl, alt: item.name } : { url: '', alt: '' }));
+    resetProfileDraft();
+    if (item.quote) setProfileQuoteTh(item.quote);
+    if (item.quoteEn) setProfileQuoteEn(item.quoteEn);
     setIsModalOpen(true);
+
+    if (item.role === 'advisor' && item.id) {
+      setProfileLoading(true);
+      void Promise.allSettled([
+        getDoc(doc(db, 'peopleProfiles', item.id)),
+        getDoc(doc(db, 'peopleProfiles', item.id, 'private', 'consent')),
+      ]).then(([profileRes, privateRes]) => {
+        if (profileFetchSeqRef.current !== reqSeq) return;
+        if (profileRes.status === 'fulfilled' && profileRes.value.exists()) {
+          const data = profileRes.value.data() as PersonProfile;
+          setProfileExists(true);
+          setProfilePublished(Boolean(data.published));
+          setPublishProfile(Boolean(data.consent?.publishProfile));
+          setPublishContacts(Boolean(data.consent?.publishContacts));
+          setConsentBasis(data.consent?.basis === 'self' ? 'self' : 'admin_recorded');
+          setConsentedAt(
+            typeof data.consent?.consentedAt === 'string' ? data.consent.consentedAt : ''
+          );
+          setSinceYearTH(data.sinceYearTH ? String(data.sinceYearTH) : '');
+          setBioTh(data.bio?.th || '');
+          setBioEn(data.bio?.en || '');
+          setProfileQuoteTh(data.quote?.th || item.quote || '');
+          setProfileQuoteEn(data.quote?.en || item.quoteEn || '');
+          setCareerDraft(
+            Array.isArray(data.career) ? data.career.map(careerToFormItem) : []
+          );
+          setAchievementsDraft(
+            Array.isArray(data.achievements) ? data.achievements.map(achievementToFormItem) : []
+          );
+          setAdviseOnDraft(Array.isArray(data.adviseOn) ? data.adviseOn : []);
+          setSkillsDraft(Array.isArray(data.skills) ? data.skills : []);
+          setContactsDraft(data.contacts || {});
+        }
+        if (privateRes.status === 'fulfilled' && privateRes.value.exists()) {
+          const priv = privateRes.value.data() as PersonProfileConsentPrivate;
+          setEvidenceNote(priv.evidenceNote || '');
+        }
+        setProfileLoading(false);
+      });
+    }
+  };
+
+  const buildCareerPayload = (): { entries: CareerEntry[]; error?: string } => {
+    if (careerDraft.length > 40) {
+      return { entries: [], error: 'ประวัติการทำงานต้องไม่เกิน 40 รายการ' };
+    }
+    const entries: CareerEntry[] = [];
+    for (let i = 0; i < careerDraft.length; i++) {
+      const c = careerDraft[i];
+      const idxLabel = `ประวัติการทำงานรายการที่ ${i + 1}`;
+      const fromY = parseInt(c.fromYearTH.trim(), 10);
+      if (!Number.isFinite(fromY) || fromY < 2400 || fromY > 2700) {
+        return { entries: [], error: `${idxLabel}: กรุณาระบุปีเริ่ม (พ.ศ.) ระหว่าง 2400–2700` };
+      }
+      const toTrim = c.toYearTH.trim();
+      let toY: number | undefined;
+      if (toTrim) {
+        toY = parseInt(toTrim, 10);
+        if (!Number.isFinite(toY) || toY < fromY || toY > 2700) {
+          return {
+            entries: [],
+            error: `${idxLabel}: ปีสิ้นสุด (พ.ศ.) ต้องมากกว่าหรือเท่ากับปีเริ่ม และไม่เกิน 2700`,
+          };
+        }
+      }
+      if (!c.roleTh.trim()) {
+        return { entries: [], error: `${idxLabel}: กรุณากรอกบทบาท / ตำแหน่ง (ภาษาไทย)` };
+      }
+      if (c.roleTh.trim().length > 200 || c.roleEn.trim().length > 200) {
+        return { entries: [], error: `${idxLabel}: ชื่อบทบาทต้องไม่เกิน 200 ตัวอักษร` };
+      }
+      if (!c.orgTh.trim()) {
+        return { entries: [], error: `${idxLabel}: กรุณากรอกหน่วยงาน / ฝ่าย (ภาษาไทย)` };
+      }
+      if (c.orgTh.trim().length > 200 || c.orgEn.trim().length > 200) {
+        return { entries: [], error: `${idxLabel}: ชื่อหน่วยงานต้องไม่เกิน 200 ตัวอักษร` };
+      }
+      if (c.descTh.trim().length > 1500 || c.descEn.trim().length > 1500) {
+        return { entries: [], error: `${idxLabel}: คำอธิบายต้องไม่เกิน 1,500 ตัวอักษร` };
+      }
+      const highlights = parseHighlights(c.highlightsTh, c.highlightsEn);
+      const descObj = buildL10nOptional(c.descTh.slice(0, 1500), c.descEn.slice(0, 1500));
+
+      entries.push({
+        id: c.id || createLocalEntryId('career'),
+        fromYearTH: fromY,
+        ...(toY !== undefined ? { toYearTH: toY } : {}),
+        role: {
+          th: c.roleTh.trim().slice(0, 200),
+          ...(c.roleEn.trim() ? { en: c.roleEn.trim().slice(0, 200) } : {}),
+        },
+        organization: {
+          th: c.orgTh.trim().slice(0, 200),
+          ...(c.orgEn.trim() ? { en: c.orgEn.trim().slice(0, 200) } : {}),
+        },
+        ...(descObj ? { description: descObj } : {}),
+        ...(highlights.length > 0 ? { highlights } : {}),
+      });
+    }
+    return { entries };
+  };
+
+  const buildAchievementsPayload = (): { entries: Achievement[]; error?: string } => {
+    if (achievementsDraft.length > 50) {
+      return { entries: [], error: 'รายการผลงานและรางวัลต้องไม่เกิน 50 รายการ' };
+    }
+    const entries: Achievement[] = [];
+    for (let i = 0; i < achievementsDraft.length; i++) {
+      const a = achievementsDraft[i];
+      const idxLabel = `ผลงาน/รางวัลรายการที่ ${i + 1}`;
+      if (!a.titleTh.trim()) {
+        return { entries: [], error: `${idxLabel}: กรุณากรอกชื่อผลงาน / รางวัล (ภาษาไทย)` };
+      }
+      if (a.titleTh.trim().length > 300 || a.titleEn.trim().length > 300) {
+        return { entries: [], error: `${idxLabel}: ชื่อผลงานต้องไม่เกิน 300 ตัวอักษร` };
+      }
+      const yearNum = parseInt(a.yearTH.trim(), 10);
+      if (!Number.isFinite(yearNum) || yearNum < 2400 || yearNum > 2700) {
+        return { entries: [], error: `${idxLabel}: กรุณาระบุปี พ.ศ. ระหว่าง 2400–2700` };
+      }
+      if (a.noteTh.trim().length > 500 || a.noteEn.trim().length > 500) {
+        return { entries: [], error: `${idxLabel}: รายละเอียดเพิ่มเติมต้องไม่เกิน 500 ตัวอักษร` };
+      }
+      const noteObj = buildL10nOptional(a.noteTh.slice(0, 500), a.noteEn.slice(0, 500));
+
+      entries.push({
+        id: a.id || createLocalEntryId('ach'),
+        title: {
+          th: a.titleTh.trim().slice(0, 300),
+          ...(a.titleEn.trim() ? { en: a.titleEn.trim().slice(0, 300) } : {}),
+        },
+        yearTH: yearNum,
+        level: a.level,
+        ...(noteObj ? { note: noteObj } : {}),
+      });
+    }
+    return { entries };
+  };
+
+  const liveExperienceYears = useMemo(() => {
+    const parsed: CareerEntry[] = careerDraft
+      .map((c) => {
+        const fromY = parseInt(c.fromYearTH.trim(), 10);
+        const toY = c.toYearTH.trim() ? parseInt(c.toYearTH.trim(), 10) : undefined;
+        return {
+          id: c.id,
+          fromYearTH: Number.isFinite(fromY) ? fromY : 0,
+          ...(toY && Number.isFinite(toY) ? { toYearTH: toY } : {}),
+          role: { th: c.roleTh },
+          organization: { th: c.orgTh },
+        };
+      })
+      .filter((c) => c.fromYearTH >= 2400);
+    return computeUniqueCareerYears(parsed);
+  }, [careerDraft]);
+
+  const buildPreviewData = (): { person: PersonItem; profile: PersonProfile } => {
+    const normalizedPhoto: ImageAsset = {
+      url: photo.url,
+      alt: name.trim() || 'Advisor',
+      ...(photo.width ? { width: photo.width } : {}),
+      ...(photo.height ? { height: photo.height } : {}),
+    };
+    const headlineObj = buildL10nOptional(headlineTh, headlineEn);
+    const parsedCareer: CareerEntry[] = careerDraft
+      .filter((c) => c.roleTh.trim() || c.orgTh.trim() || c.fromYearTH.trim())
+      .map((c) => {
+        const fromY = parseInt(c.fromYearTH.trim(), 10) || Number(academicYearTH) || 2569;
+        const toY = c.toYearTH.trim() ? parseInt(c.toYearTH.trim(), 10) : undefined;
+        const highlights = parseHighlights(c.highlightsTh, c.highlightsEn);
+        return {
+          id: c.id,
+          fromYearTH: fromY,
+          ...(toY && Number.isFinite(toY) ? { toYearTH: toY } : {}),
+          role: { th: c.roleTh.trim() || '—', ...(c.roleEn.trim() ? { en: c.roleEn.trim() } : {}) },
+          organization: {
+            th: c.orgTh.trim() || '—',
+            ...(c.orgEn.trim() ? { en: c.orgEn.trim() } : {}),
+          },
+          description: buildL10nOptional(c.descTh, c.descEn),
+          ...(highlights.length > 0 ? { highlights } : {}),
+        };
+      });
+
+    const parsedAchievements: Achievement[] = achievementsDraft
+      .filter((a) => a.titleTh.trim())
+      .map((a) => ({
+        id: a.id,
+        title: { th: a.titleTh.trim(), ...(a.titleEn.trim() ? { en: a.titleEn.trim() } : {}) },
+        yearTH: parseInt(a.yearTH.trim(), 10) || Number(academicYearTH) || 2569,
+        level: a.level,
+        note: buildL10nOptional(a.noteTh, a.noteEn),
+      }));
+
+    const sinceNum = sinceYearTH.trim() ? parseInt(sinceYearTH.trim(), 10) : undefined;
+
+    const previewPerson: PersonItem = {
+      id: editingItem?.id || 'preview',
+      name: name.trim() || 'ชื่อตัวอย่าง (รอระบุ)',
+      nameEn: nameEn.trim(),
+      role,
+      advisorGroup,
+      advisorType,
+      ...(headlineObj ? { headline: headlineObj } : {}),
+      hasProfile: true,
+      experienceYears: computeUniqueCareerYears(parsedCareer),
+      position: position.trim() || 'ตำแหน่งตัวอย่าง',
+      positionEn: positionEn.trim(),
+      grade: grade.trim(),
+      gradeEn: gradeEn.trim(),
+      yearTH: yearTH.trim() || academicYearTH,
+      order: Number(order) || 1,
+      photo: normalizedPhoto,
+      quote: profileQuoteTh.trim(),
+      quoteEn: profileQuoteEn.trim(),
+    };
+
+    const previewProfile: PersonProfile = {
+      personId: previewPerson.id || 'preview',
+      bio: buildL10nOptional(bioTh, bioEn),
+      quote: buildL10nOptional(profileQuoteTh, profileQuoteEn),
+      ...(sinceNum && Number.isFinite(sinceNum) ? { sinceYearTH: sinceNum } : {}),
+      career: parsedCareer,
+      achievements: parsedAchievements,
+      adviseOn: adviseOnDraft,
+      skills: skillsDraft,
+      contacts: normalizeContactsByConsent(contactsDraft, publishContacts),
+      consent: {
+        publishProfile,
+        publishContacts,
+        basis: consentBasis,
+        consentedAt: consentedAt || new Date().toISOString(),
+      },
+      published: profilePublished,
+      updatedAt: new Date().toISOString(),
+    };
+
+    return { person: previewPerson, profile: previewProfile };
   };
 
   const performSave = async () => {
     if (!name.trim() || !position.trim()) return;
+    if (profileLoading) {
+      setFormError('กำลังโหลดข้อมูลประวัติเดิม กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
+      return;
+    }
     setFormError(null);
+
+    if (name.trim().length > 200 || nameEn.trim().length > 200) {
+      setFormError('ชื่อ-นามสกุลต้องไม่เกิน 200 ตัวอักษร');
+      return;
+    }
+    if (position.trim().length > 200 || positionEn.trim().length > 200) {
+      setFormError('ตำแหน่งต้องไม่เกิน 200 ตัวอักษร');
+      return;
+    }
+
+    const shouldPersistProfile =
+      role === 'advisor' &&
+      (profileExists ||
+        profileTouched ||
+        profilePublished ||
+        publishProfile ||
+        Boolean(bioTh.trim()) ||
+        Boolean(bioEn.trim()) ||
+        Boolean(sinceYearTH.trim()) ||
+        careerDraft.length > 0 ||
+        achievementsDraft.length > 0 ||
+        adviseOnDraft.length > 0 ||
+        skillsDraft.length > 0 ||
+        Boolean(evidenceNote.trim()));
+
+    let profilePayload: PersonProfile | null = null;
+    let privateConsentPayload: PersonProfileConsentPrivate | null = null;
+    let computedYears = editingItem?.experienceYears || 0;
+
+    if (shouldPersistProfile) {
+      if (profilePublished && !publishProfile) {
+        setModalTab('profile');
+        setFormError('กรุณายืนยันความยินยอมในการเผยแพร่ประวัติ (PDPA) ก่อนเปิดเผยแพร่สาธารณะ');
+        return;
+      }
+
+      if (bioTh.trim().length > 5000 || bioEn.trim().length > 5000) {
+        setModalTab('profile');
+        setFormError('ประวัติย่อต้องไม่เกิน 5,000 ตัวอักษร');
+        return;
+      }
+
+      if (profileQuoteTh.trim().length > 1000 || profileQuoteEn.trim().length > 1000) {
+        setModalTab('profile');
+        setFormError('คำคม / ปณิธานต้องไม่เกิน 1,000 ตัวอักษร');
+        return;
+      }
+
+      if (evidenceNote.trim().length > 2000) {
+        setModalTab('profile');
+        setFormError('บันทึกหลักฐานความยินยอมต้องไม่เกิน 2,000 ตัวอักษร');
+        return;
+      }
+
+      let parsedSinceYear: number | undefined;
+      if (sinceYearTH.trim()) {
+        const y = parseInt(sinceYearTH.trim(), 10);
+        if (!Number.isFinite(y) || y < 2400 || y > 2700) {
+          setModalTab('profile');
+          setFormError('ปีที่เริ่มร่วมงาน (พ.ศ.) ต้องอยู่ระหว่าง 2400–2700');
+          return;
+        }
+        parsedSinceYear = y;
+      }
+
+      const careerRes = buildCareerPayload();
+      if (careerRes.error) {
+        setModalTab('profile');
+        setFormError(careerRes.error);
+        return;
+      }
+
+      const achRes = buildAchievementsPayload();
+      if (achRes.error) {
+        setModalTab('profile');
+        setFormError(achRes.error);
+        return;
+      }
+
+      if (adviseOnDraft.length > 30) {
+        setModalTab('profile');
+        setFormError('หัวข้อที่ให้คำปรึกษาได้ต้องไม่เกิน 30 รายการ');
+        return;
+      }
+
+      if (skillsDraft.length > 30) {
+        setModalTab('profile');
+        setFormError('ทักษะและความเชี่ยวชาญต้องไม่เกิน 30 รายการ');
+        return;
+      }
+
+      if (publishContacts) {
+        for (const p of CONTACT_PLATFORMS) {
+          const val = contactsDraft[p.key]?.trim();
+          if (val && !sanitizeSocialContact(p.key, val)) {
+            setModalTab('profile');
+            setFormError(
+              `รูปแบบลิงก์หรือบัญชี ${p.label} ไม่ถูกต้อง กรุณาใส่ชื่อผู้ใช้หรือ URL จากโดเมนที่รองรับ`
+            );
+            return;
+          }
+          if (val && val.length > 250) {
+            setModalTab('profile');
+            setFormError(`ช่องทางติดต่อ ${p.label} ต้องไม่เกิน 250 ตัวอักษร`);
+            return;
+          }
+        }
+      }
+
+      computedYears = computeUniqueCareerYears(careerRes.entries);
+      const now = new Date().toISOString();
+      const idPreview = editingItem?.id || 'pending';
+
+      const bioObj = buildL10nOptional(bioTh.slice(0, 5000), bioEn.slice(0, 5000));
+      const quoteObj = buildL10nOptional(
+        profileQuoteTh.slice(0, 1000),
+        profileQuoteEn.slice(0, 1000)
+      );
+
+      profilePayload = {
+        personId: idPreview,
+        ...(bioObj ? { bio: bioObj } : {}),
+        ...(quoteObj ? { quote: quoteObj } : {}),
+        ...(parsedSinceYear !== undefined ? { sinceYearTH: parsedSinceYear } : {}),
+        career: careerRes.entries,
+        achievements: achRes.entries,
+        adviseOn: adviseOnDraft
+          .filter((item) => item.th.trim().length > 0)
+          .slice(0, 30)
+          .map((item) => ({
+            th: item.th.trim().slice(0, 150),
+            ...(item.en?.trim() ? { en: item.en.trim().slice(0, 150) } : {}),
+          })),
+        skills: skillsDraft
+          .filter((item) => item.th.trim().length > 0)
+          .slice(0, 30)
+          .map((item) => ({
+            th: item.th.trim().slice(0, 150),
+            ...(item.en?.trim() ? { en: item.en.trim().slice(0, 150) } : {}),
+          })),
+        contacts: normalizeContactsByConsent(contactsDraft, publishContacts),
+        consent: {
+          publishProfile,
+          publishContacts,
+          basis: consentBasis,
+          consentedAt: consentedAt || now,
+        },
+        published: Boolean(profilePublished && publishProfile),
+        updatedAt: now,
+      };
+
+      privateConsentPayload = {
+        evidenceNote: evidenceNote.trim().slice(0, 2000),
+        updatedAt: now,
+      };
+    }
 
     const normalizedPhoto: ImageAsset = {
       url: photo.url,
@@ -145,24 +753,40 @@ export const AdminPeople: React.FC = () => {
       ...(photo.height ? { height: photo.height } : {}),
     };
     const now = new Date().toISOString();
+    const headlineObj = buildL10nOptional(headlineTh.slice(0, 300), headlineEn.slice(0, 300));
+    const syncedAdvisorGroup: AdvisorGroup =
+      advisorType === 'student'
+        ? 'experienced_student'
+        : advisorGroup === 'executive'
+        ? 'executive'
+        : 'teacher';
+
     const personDoc: PersonItem = {
-      name: name.trim(),
-      nameEn: nameEn.trim(),
+      name: name.trim().slice(0, 200),
+      nameEn: nameEn.trim().slice(0, 200),
       role,
-      ...(role === 'advisor' ? { advisorGroup } : {}),
-      position: position.trim(),
-      positionEn: positionEn.trim(),
-      grade: '',
-      gradeEn: '',
-      yearTH: yearTH.trim() || academicYearTH,
-      quote: '',
-      quoteEn: '',
+      ...(role === 'advisor'
+        ? {
+            advisorGroup: syncedAdvisorGroup,
+            advisorType,
+            hasProfile: Boolean(profilePayload?.published && profilePayload?.consent.publishProfile),
+            ...(computedYears > 0 ? { experienceYears: computedYears } : {}),
+          }
+        : {}),
+      ...(headlineObj ? { headline: headlineObj } : {}),
+      position: position.trim().slice(0, 200),
+      positionEn: positionEn.trim().slice(0, 200),
+      grade: grade.trim().slice(0, 50),
+      gradeEn: gradeEn.trim().slice(0, 50),
+      yearTH: (yearTH.trim() || academicYearTH).slice(0, 10),
+      quote: profileQuoteTh.trim().slice(0, 1000),
+      quoteEn: profileQuoteEn.trim().slice(0, 1000),
       order: Number(order) || 1,
       photo: normalizedPhoto,
       // Only mirror external HTTP URLs so base64 payloads are never stored twice in Firestore
       photoUrl: normalizedPhoto.url.startsWith('http') ? normalizedPhoto.url : '',
       createdAt: editingItem?.createdAt || now,
-      updatedAt: now
+      updatedAt: now,
     };
 
     if (estimateDocumentUtf8Bytes(personDoc) > 950_000) {
@@ -170,46 +794,88 @@ export const AdminPeople: React.FC = () => {
       return;
     }
 
+    const id = editingItem?.id || doc(collection(db, 'people')).id;
+    const savedItem: PersonItem = { ...personDoc, id };
+    const sameRoleOthers = people
+      .filter((p) => p.role === role && p.id !== id)
+      .sort((a, b) => (a.order || 999) - (b.order || 999));
+    const targetIndex = Math.max(0, Math.min(sameRoleOthers.length, (Number(order) || 1) - 1));
+    sameRoleOthers.splice(targetIndex, 0, savedItem);
+
+    const updatedOrdersMap = new Map<string, number>();
+    sameRoleOthers.forEach((p, index) => {
+      if (p.id) updatedOrdersMap.set(p.id, index + 1);
+    });
+
+    const previousPeople = people;
+    const optimisticList = sortPeopleList([
+      ...people
+        .filter((p) => p.id !== id)
+        .map((p) =>
+          p.id && updatedOrdersMap.has(p.id)
+            ? { ...p, order: updatedOrdersMap.get(p.id)!, updatedAt: now }
+            : p
+        ),
+      { ...savedItem, order: updatedOrdersMap.get(id) || savedItem.order },
+    ]);
+
     setSaving(true);
+    setPeople(optimisticList);
+
     try {
-      const id = editingItem?.id || doc(collection(db, 'people')).id;
-      await setDoc(doc(db, 'people', id), personDoc);
-
-      // จัดเรียงลำดับในหมวดหมู่เดียวกันใหม่ให้ต่อเนื่องไม่ซ้ำกันเมื่อกำหนดลำดับจากหน้าต่างเพิ่ม/แก้ไข
-      const savedItem: PersonItem = { ...personDoc, id };
-      const sameRoleOthers = people
-        .filter((p) => p.role === role && p.id !== id)
-        .sort((a, b) => (a.order || 999) - (b.order || 999));
-      const targetIndex = Math.max(0, Math.min(sameRoleOthers.length, (Number(order) || 1) - 1));
-      sameRoleOthers.splice(targetIndex, 0, savedItem);
-
       const batch = writeBatch(db);
-      let hasOrderShifts = false;
+      const finalPersonDoc: PersonItem = {
+        ...personDoc,
+        order: updatedOrdersMap.get(id) || personDoc.order,
+      };
+      batch.set(doc(db, 'people', id), finalPersonDoc);
+
       sameRoleOthers.forEach((p, index) => {
         const expectedOrder = index + 1;
-        if (p.id && p.order !== expectedOrder) {
-          hasOrderShifts = true;
+        if (p.id && p.id !== id && p.order !== expectedOrder) {
           batch.update(doc(db, 'people', p.id), {
             order: expectedOrder,
             updatedAt: now,
           });
         }
       });
-      if (hasOrderShifts) {
-        await batch.commit();
+
+      if (role === 'advisor' && profilePayload && privateConsentPayload) {
+        batch.set(doc(db, 'peopleProfiles', id), {
+          ...profilePayload,
+          personId: id,
+          updatedAt: now,
+        });
+        batch.set(doc(db, 'peopleProfiles', id, 'private', 'consent'), {
+          ...privateConsentPayload,
+          updatedAt: now,
+        });
       }
 
+      await batch.commit();
+
       invalidatePublicDataCache('people');
+      invalidatePublicDataCache('peopleProfiles', id);
       setIsModalOpen(false);
       await fetchPeople(false);
-      setSuccessModalTitle(editingItem ? 'อัปเดตข้อมูลบุคลากรเรียบร้อยแล้ว' : 'เพิ่มข้อมูลบุคลากรเรียบร้อยแล้ว');
+      setSuccessModalTitle(
+        editingItem ? 'อัปเดตข้อมูลบุคลากรเรียบร้อยแล้ว' : 'เพิ่มข้อมูลบุคลากรเรียบร้อยแล้ว'
+      );
     } catch (err) {
-      console.error("Save person failed:", err);
+      console.error('Save person failed:', err);
+      setPeople(previousPeople);
       const rawMsg = err instanceof Error ? err.message : '';
-      if (rawMsg.toLowerCase().includes('exceeds the maximum allowed size') || rawMsg.toLowerCase().includes('resource-exhausted')) {
-        setFormError('ข้อมูลมีขนาดใหญ่เกิน 1MB กรุณาอัปโหลดรูปใหม่อีกครั้งเพื่อให้ระบบบีบอัดให้เล็กลง');
+      if (
+        rawMsg.toLowerCase().includes('exceeds the maximum allowed size') ||
+        rawMsg.toLowerCase().includes('resource-exhausted')
+      ) {
+        setFormError(
+          'ข้อมูลมีขนาดใหญ่เกิน 1MB กรุณาอัปโหลดรูปใหม่อีกครั้งเพื่อให้ระบบบีบอัดให้เล็กลง'
+        );
       } else {
-        setFormError('ไม่สามารถบันทึกข้อมูลได้ กรุณาตรวจสอบอินเทอร์เน็ตหรือสิทธิ์ผู้ดูแลแล้วลองใหม่');
+        setFormError(
+          'ไม่สามารถบันทึกข้อมูลได้ กรุณาตรวจสอบข้อมูลที่กรอก อินเทอร์เน็ต หรือสิทธิ์ผู้ดูแลแล้วลองใหม่'
+        );
       }
     } finally {
       setSaving(false);
@@ -224,14 +890,23 @@ export const AdminPeople: React.FC = () => {
 
   const performDelete = async (id: string) => {
     setSaving(true);
+    const previousPeople = people;
+    setPeople((prev) => prev.filter((p) => p.id !== id));
     try {
-      await deleteDoc(doc(db, 'people', id));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'people', id));
+      batch.delete(doc(db, 'peopleProfiles', id));
+      batch.delete(doc(db, 'peopleProfiles', id, 'private', 'consent'));
+      await batch.commit();
       invalidatePublicDataCache('people');
+      invalidatePublicDataCache('peopleProfiles', id);
       setDeleteTarget(null);
       await fetchPeople(false);
       setSuccessModalTitle('ลบข้อมูลบุคลากรเรียบร้อยแล้ว');
     } catch (err) {
-      console.error("Delete person failed:", err);
+      console.error('Delete person failed:', err);
+      setPeople(previousPeople);
+      setLoadError('ไม่สามารถลบข้อมูลได้ กรุณาตรวจสอบสิทธิ์ผู้ดูแลแล้วลองใหม่');
     } finally {
       setSaving(false);
     }
@@ -288,7 +963,7 @@ export const AdminPeople: React.FC = () => {
     setDeleteTarget({ id, name: personName });
   };
 
-  const filteredPeople = people.filter(p => p.role === selectedRole);
+  const filteredPeople = people.filter((p) => p.role === selectedRole);
 
   const persistReorderedList = async (reorderedRoleList: PersonItem[]) => {
     const now = new Date().toISOString();
@@ -400,6 +1075,122 @@ export const AdminPeople: React.FC = () => {
     void persistReorderedList(orderRecompute.nextList);
   };
 
+  // Career helpers
+  const handleAddCareerEntry = () => {
+    if (careerDraft.length >= 40) return;
+    setProfileTouched(true);
+    setCareerDraft((prev) => [
+      {
+        id: createLocalEntryId('career'),
+        fromYearTH: yearTH.trim() || academicYearTH,
+        toYearTH: '',
+        roleTh: '',
+        roleEn: '',
+        orgTh: '',
+        orgEn: '',
+        descTh: '',
+        descEn: '',
+        highlightsTh: '',
+        highlightsEn: '',
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleUpdateCareerField = (
+    idx: number,
+    field: keyof CareerFormItem,
+    val: string
+  ) => {
+    setProfileTouched(true);
+    setCareerDraft((prev) =>
+      prev.map((entry, i) => (i === idx ? { ...entry, [field]: val } : entry))
+    );
+  };
+
+  const handleMoveCareer = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= careerDraft.length) return;
+    setProfileTouched(true);
+    setCareerDraft((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+  };
+
+  const handleRemoveCareer = (idx: number) => {
+    setProfileTouched(true);
+    setCareerDraft((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  // Achievement helpers
+  const handleAddAchievement = () => {
+    if (achievementsDraft.length >= 50) return;
+    setProfileTouched(true);
+    setAchievementsDraft((prev) => [
+      {
+        id: createLocalEntryId('ach'),
+        titleTh: '',
+        titleEn: '',
+        yearTH: yearTH.trim() || academicYearTH,
+        level: 'school',
+        noteTh: '',
+        noteEn: '',
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleUpdateAchievementField = (
+    idx: number,
+    field: keyof AchievementFormItem,
+    val: string
+  ) => {
+    setProfileTouched(true);
+    setAchievementsDraft((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, [field]: val } : item))
+    );
+  };
+
+  const handleRemoveAchievement = (idx: number) => {
+    setProfileTouched(true);
+    setAchievementsDraft((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  // Tag helpers
+  const handleAddTag = (target: 'adviseOn' | 'skills') => {
+    if (target === 'adviseOn') {
+      const th = newAdviseTh.trim().slice(0, 150);
+      if (!th || adviseOnDraft.length >= 30) return;
+      const en = newAdviseEn.trim().slice(0, 150);
+      setProfileTouched(true);
+      setAdviseOnDraft((prev) => [...prev, { th, ...(en ? { en } : {}) }]);
+      setNewAdviseTh('');
+      setNewAdviseEn('');
+    } else {
+      const th = newSkillTh.trim().slice(0, 150);
+      if (!th || skillsDraft.length >= 30) return;
+      const en = newSkillEn.trim().slice(0, 150);
+      setProfileTouched(true);
+      setSkillsDraft((prev) => [...prev, { th, ...(en ? { en } : {}) }]);
+      setNewSkillTh('');
+      setNewSkillEn('');
+    }
+  };
+
+  const handleRemoveTag = (target: 'adviseOn' | 'skills', idx: number) => {
+    setProfileTouched(true);
+    if (target === 'adviseOn') {
+      setAdviseOnDraft((prev) => prev.filter((_, i) => i !== idx));
+    } else {
+      setSkillsDraft((prev) => prev.filter((_, i) => i !== idx));
+    }
+  };
+
+  const previewData = showProfilePreview ? buildPreviewData() : null;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -426,7 +1217,7 @@ export const AdminPeople: React.FC = () => {
         {[
           { id: 'board', label: 'คณะกรรมการองค์การนักเรียน' },
           { id: 'advisor', label: 'คณะกรรมการที่ปรึกษา' },
-          { id: 'president', label: 'ทำเนียบนายกองค์การนักเรียน' }
+          { id: 'president', label: 'ทำเนียบนายกองค์การนักเรียน' },
         ].map((t) => (
           <button
             key={t.id}
@@ -452,7 +1243,9 @@ export const AdminPeople: React.FC = () => {
       {oversizedPeople.length > 0 && (
         <div className="p-3.5 bg-warning-bg border border-warning/35 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="text-heading">
-            <span className="font-semibold">พบรูปภาพขนาดใหญ่หรือซ้ำซ้อน {oversizedPeople.length} รายการ</span>
+            <span className="font-semibold">
+              พบรูปภาพขนาดใหญ่หรือซ้ำซ้อน {oversizedPeople.length} รายการ
+            </span>
             <span className="text-text-muted ml-1">
               (ทำให้หน้าเว็บและหน้าแอดมินโหลดช้า สามารถกดปุ่มเพื่อย่อขนาดลงอัตโนมัติได้ทันที)
             </span>
@@ -487,7 +1280,9 @@ export const AdminPeople: React.FC = () => {
           <>
             <div className="px-4 py-2 bg-surface border-b border-gold-border/15 flex items-center justify-between text-[11px] text-text-muted">
               <span>พิมพ์แก้ตัวเลขลำดับ แล้วกดปุ่มยืนยันด้านล่างขวาเพื่อบันทึกลำดับใหม่</span>
-              {reordering && <span className="text-gold-text font-medium">กำลังบันทึกลำดับ...</span>}
+              {reordering && (
+                <span className="text-gold-text font-medium">กำลังบันทึกลำดับ...</span>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -507,107 +1302,122 @@ export const AdminPeople: React.FC = () => {
                     const currentOrder = item.order || idx + 1;
                     const draftVal = item.id ? orderDrafts[item.id] : undefined;
                     const isRowDrafted = draftVal !== undefined;
-                    const parsedDraft = isRowDrafted ? Math.floor(Number(draftVal)) : currentOrder;
+                    const parsedDraft = isRowDrafted
+                      ? Math.floor(Number(draftVal))
+                      : currentOrder;
                     const isRowValid =
                       !isRowDrafted ||
-                      (draftVal.trim() !== '' && Number.isFinite(parsedDraft) && parsedDraft >= 1);
+                      (draftVal.trim() !== '' &&
+                        Number.isFinite(parsedDraft) &&
+                        parsedDraft >= 1);
                     const isRowChanged =
                       isRowDrafted &&
                       isRowValid &&
                       Math.max(1, Math.min(filteredPeople.length, parsedDraft)) !== currentOrder;
 
+                    const advType = item.role === 'advisor' ? resolveAdvisorType(item) : null;
+
                     return (
-                    <tr
-                      key={item.id}
-                      className="transition-colors hover:bg-bg-alt/60"
-                    >
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <input
-                          type="number"
-                          min={1}
-                          max={filteredPeople.length}
-                          disabled={reordering}
-                          value={isRowDrafted ? draftVal : String(currentOrder)}
-                          onChange={(e) => {
-                            if (!item.id) return;
-                            const val = e.target.value;
-                            if (val === String(currentOrder)) {
-                              handleCancelOrderDrafts(item.id);
-                              return;
-                            }
-                            setOrderDrafts((prev) => ({ ...prev, [item.id!]: val }));
-                          }}
-                          onFocus={(e) => e.currentTarget.select()}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleConfirmOrderDrafts();
-                            } else if (e.key === 'Escape') {
-                              handleCancelOrderDrafts(item.id);
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          aria-label={`ลำดับของ ${item.name}`}
-                          title="พิมพ์เลขลำดับใหม่ แล้วกดยืนยันด้านล่างขวา"
-                          className={`w-14 px-1.5 py-1 text-center font-mono text-xs bg-surface rounded-sm text-heading focus:outline-none disabled:opacity-50 ${
-                            !isRowValid
-                              ? 'border-2 border-error'
-                              : isRowChanged
-                              ? 'border-2 border-gold'
-                              : 'border border-gold-border/35 focus:border-gold'
-                          }`}
-                        />
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <div className="w-10 h-12 bg-bg-alt rounded-sm overflow-hidden border border-gold-border/20">
-                          {(item.photo?.url || item.photoUrl) && (
-                            <img
-                              src={item.photo?.url || item.photoUrl}
-                              alt={item.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover"
-                            />
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 font-medium text-text">
-                        <div>{item.name}</div>
-                        {item.nameEn && (
-                          <div className="text-[10px] text-text-muted mt-0.5">EN: {item.nameEn}</div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <AdminEnStatusBadge
-                          translated={hasAnyEnTranslation(item.nameEn, item.positionEn)}
-                        />
-                      </td>
-                      <td className="py-3 px-4 text-accent font-medium">
-                        <div>{item.position}</div>
-                        {item.role === 'advisor' && (
-                          <div className="text-[10px] text-gold-text font-normal mt-0.5">
-                            {getAdvisorGroupLabel(resolveAdvisorGroup(item), true)}
+                      <tr key={item.id} className="transition-colors hover:bg-bg-alt/60">
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <input
+                            type="number"
+                            min={1}
+                            max={filteredPeople.length}
+                            disabled={reordering}
+                            value={isRowDrafted ? draftVal : String(currentOrder)}
+                            onChange={(e) => {
+                              if (!item.id) return;
+                              const val = e.target.value;
+                              if (val === String(currentOrder)) {
+                                handleCancelOrderDrafts(item.id);
+                                return;
+                              }
+                              setOrderDrafts((prev) => ({ ...prev, [item.id!]: val }));
+                            }}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleConfirmOrderDrafts();
+                              } else if (e.key === 'Escape') {
+                                handleCancelOrderDrafts(item.id);
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            aria-label={`ลำดับของ ${item.name}`}
+                            title="พิมพ์เลขลำดับใหม่ แล้วกดยืนยันด้านล่างขวา"
+                            className={`w-14 px-1.5 py-1 text-center font-mono text-xs bg-surface rounded-sm text-heading focus:outline-none disabled:opacity-50 ${
+                              !isRowValid
+                                ? 'border-2 border-error'
+                                : isRowChanged
+                                ? 'border-2 border-gold'
+                                : 'border border-gold-border/35 focus:border-gold'
+                            }`}
+                          />
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="w-10 h-12 bg-bg-alt rounded-sm overflow-hidden border border-gold-border/20">
+                            {(item.photo?.url || item.photoUrl) && (
+                              <img
+                                src={item.photo?.url || item.photoUrl}
+                                alt={item.name}
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-full object-cover"
+                              />
+                            )}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-gold-text">
-                        {item.yearTH}
-                      </td>
-                    <td className="py-3 px-4 text-center space-x-2">
-                      <button
-                        onClick={() => handleOpenEdit(item)}
-                        className="text-accent hover:underline"
-                      >
-                        แก้ไข
-                      </button>
-                      <button
-                        onClick={() => handleDelete(item.id!, item.name)}
-                        className="text-error hover:underline"
-                      >
-                        ลบ
-                      </button>
-                    </td>
-                    </tr>
+                        </td>
+                        <td className="py-3 px-4 font-medium text-text">
+                          <div>{item.name}</div>
+                          {item.nameEn && (
+                            <div className="text-[10px] text-text-muted mt-0.5">
+                              EN: {item.nameEn}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <AdminEnStatusBadge
+                            translated={hasAnyEnTranslation(item.nameEn, item.positionEn)}
+                          />
+                        </td>
+                        <td className="py-3 px-4 text-accent font-medium">
+                          <div>{item.position}</div>
+                          {item.role === 'advisor' && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-surface border border-gold-border/25 text-gold-text font-normal">
+                                {advType === 'student'
+                                  ? 'ที่ปรึกษาฝ่ายนักเรียน'
+                                  : 'ที่ปรึกษาฝ่ายครู'}
+                              </span>
+                              {item.hasProfile && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-success-bg border border-success/30 text-success font-medium">
+                                  เผยแพร่ประวัติแล้ว
+                                  {item.experienceYears && item.experienceYears > 0
+                                    ? ` · ${item.experienceYears} ปี`
+                                    : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-gold-text">{item.yearTH}</td>
+                        <td className="py-3 px-4 text-center space-x-2 whitespace-nowrap">
+                          <button
+                            onClick={() => handleOpenEdit(item)}
+                            className="text-accent hover:underline"
+                          >
+                            แก้ไข
+                          </button>
+                          <button
+                            onClick={() => handleDelete(item.id!, item.name)}
+                            className="text-error hover:underline"
+                          >
+                            ลบ
+                          </button>
+                        </td>
+                      </tr>
                     );
                   })}
                 </tbody>
@@ -650,182 +1460,1211 @@ export const AdminPeople: React.FC = () => {
         </div>
       )}
 
-      {/* Modal */}
+      {/* Create / Edit Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-overlay-backdrop backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-surface-elevated rounded-sm border border-gold-border/40 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-editorial my-8">
-            <div className="flex items-center justify-between border-b border-gold-border/20 pb-3">
-              <h2 className="font-serif text-lg font-semibold text-heading">
-                {editingItem ? 'แก้ไขข้อมูลบุคคล' : 'เพิ่มข้อมูลบุคคลใหม่'}
-              </h2>
-              <button onClick={() => setIsModalOpen(false)} className="text-text-muted hover:text-heading">
+          <div
+            className={`bg-surface-elevated rounded-sm border border-gold-border/40 w-full max-h-[90vh] flex flex-col shadow-editorial my-6 ${
+              role === 'advisor' ? 'max-w-3xl' : 'max-w-lg'
+            }`}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-gold-border/20 px-6 py-4 shrink-0">
+              <div>
+                <h2 className="font-serif text-lg font-semibold text-heading">
+                  {editingItem ? 'แก้ไขข้อมูลบุคคล' : 'เพิ่มข้อมูลบุคคลใหม่'}
+                </h2>
+                {role === 'advisor' && (
+                  <p className="text-[11px] text-text-muted mt-0.5">
+                    สามารถจัดกลุ่มฝ่าย และเพิ่มประวัติการทำงาน ผลงาน ทักษะ พร้อมสิทธิ์ PDPA ได้ในแท็บถัดไป
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="text-text-muted hover:text-heading px-2 py-1"
+              >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4 text-xs">
+            {/* Modal Section Tabs (Basic vs Detailed Profile for Advisors) */}
+            {role === 'advisor' && (
+              <div className="px-6 pt-3 border-b border-gold-border/15 flex flex-wrap items-center justify-between gap-2 bg-surface/60 shrink-0 text-xs">
+                <div className="flex items-center gap-5">
+                  <button
+                    type="button"
+                    onClick={() => setModalTab('basic')}
+                    className={`pb-2.5 font-medium transition-colors relative ${
+                      modalTab === 'basic'
+                        ? 'text-accent font-semibold'
+                        : 'text-text-muted hover:text-heading'
+                    }`}
+                  >
+                    ข้อมูลพื้นฐาน
+                    {modalTab === 'basic' && (
+                      <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gold" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalTab('profile')}
+                    className={`pb-2.5 font-medium transition-colors relative flex items-center gap-1.5 ${
+                      modalTab === 'profile'
+                        ? 'text-accent font-semibold'
+                        : 'text-text-muted hover:text-heading'
+                    }`}
+                  >
+                    <span>ประวัติโดยละเอียด</span>
+                    {(profilePublished || careerDraft.length > 0 || achievementsDraft.length > 0) && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded-sm bg-brand-soft text-accent">
+                        {profilePublished ? 'เผยแพร่' : 'ร่าง'}
+                      </span>
+                    )}
+                    {modalTab === 'profile' && (
+                      <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-gold" />
+                    )}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowProfilePreview(true)}
+                  className="mb-2 inline-flex items-center gap-1.5 px-3 py-1.5 border border-gold-border/40 bg-surface-elevated hover:border-gold text-heading hover:text-accent rounded-sm text-[11px] font-medium transition-colors"
+                >
+                  <Eye size={14} weight="light" />
+                  <span>ดูตัวอย่างหน้าประวัติ</span>
+                </button>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSave}
+              className="flex-1 overflow-y-auto p-6 space-y-5 text-xs"
+            >
               {formError && (
                 <div className="p-3 bg-error-bg border-l-2 border-error text-xs text-error">
                   {formError}
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-heading mb-1">หมวดหมู่ *</label>
-                  <select
-                    value={role}
-                    onChange={(e) => setRole(e.target.value as PersonRole)}
-                    className="w-full border border-gold-border/30 bg-surface text-text p-2 rounded-sm focus:outline-none focus:border-gold"
-                  >
-                    <option value="board">คณะกรรมการ</option>
-                    <option value="advisor">คณะกรรมการที่ปรึกษา</option>
-                    <option value="president">ทำเนียบนายกองค์การนักเรียน</option>
-                  </select>
+              {/* TAB 1: BASIC INFO */}
+              <div className={modalTab === 'basic' ? 'space-y-4' : 'hidden'}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-heading mb-1">หมวดหมู่ *</label>
+                    <select
+                      value={role}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as PersonRole;
+                        setRole(nextRole);
+                        if (nextRole !== 'advisor') {
+                          setModalTab('basic');
+                        }
+                      }}
+                      className="w-full border border-gold-border/30 bg-surface text-text p-2 rounded-sm focus:outline-none focus:border-gold"
+                    >
+                      <option value="board">คณะกรรมการ</option>
+                      <option value="advisor">คณะกรรมการที่ปรึกษา</option>
+                      <option value="president">ทำเนียบนายกองค์การนักเรียน</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-heading mb-1">
+                      ปีการศึกษา (พ.ศ.) *
+                    </label>
+                    <input
+                      type="text"
+                      value={yearTH}
+                      onChange={(e) => setYearTH(e.target.value)}
+                      maxLength={10}
+                      className="w-full input-underline"
+                      required
+                    />
+                  </div>
+                </div>
+
+                {role === 'advisor' && (
+                  <div>
+                    <label className="block font-semibold text-heading mb-1.5">
+                      กลุ่มที่ปรึกษา (แยกแสดงผล 2 กลุ่มบนหน้าเว็บไซต์) *
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdvisorType('teacher');
+                          setAdvisorGroup('teacher');
+                        }}
+                        className={`p-3 rounded-sm border text-left transition-colors ${
+                          advisorType === 'teacher'
+                            ? 'border-gold bg-brand-soft/60 text-heading'
+                            : 'border-gold-border/25 bg-surface text-text-muted hover:border-gold/60'
+                        }`}
+                      >
+                        <div className="font-semibold text-xs">๐๑ ที่ปรึกษาฝ่ายครู</div>
+                        <div className="text-[11px] opacity-80 mt-0.5">
+                          Faculty Advisors · อาจารย์ / ผู้บริหารที่ปรึกษา
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdvisorType('student');
+                          setAdvisorGroup('experienced_student');
+                        }}
+                        className={`p-3 rounded-sm border text-left transition-colors ${
+                          advisorType === 'student'
+                            ? 'border-gold bg-brand-soft/60 text-heading'
+                            : 'border-gold-border/25 bg-surface text-text-muted hover:border-gold/60'
+                        }`}
+                      >
+                        <div className="font-semibold text-xs">
+                          ๐๒ ที่ปรึกษาฝ่ายนักเรียน (ผู้มีประสบการณ์)
+                        </div>
+                        <div className="text-[11px] opacity-80 mt-0.5">
+                          Student Advisors · ศิษย์เก่า / แกนนำรุ่นพี่
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <AdminLangTabs
+                  value={editLang}
+                  onChange={setEditLang}
+                  enReady={hasAnyEnTranslation(nameEn, positionEn, headlineEn)}
+                />
+
+                <div className={editLang === 'th' ? 'space-y-4' : 'hidden'}>
+                  <div>
+                    <label className="block font-semibold text-heading mb-1">
+                      ชื่อ-นามสกุล (ภาษาไทย) *
+                    </label>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      maxLength={200}
+                      className="w-full input-underline"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-heading mb-1">
+                      ตำแหน่ง (ภาษาไทย) *
+                    </label>
+                    <input
+                      type="text"
+                      value={position}
+                      onChange={(e) => setPosition(e.target.value)}
+                      maxLength={200}
+                      className="w-full input-underline"
+                      required
+                    />
+                  </div>
+
+                  {role === 'advisor' && (
+                    <>
+                      <div>
+                        <label className="block font-semibold text-heading mb-1">
+                          คำโปรย / ไฮไลต์สั้น ๆ บนการ์ด (ภาษาไทย — ไม่บังคับ)
+                        </label>
+                        <input
+                          type="text"
+                          value={headlineTh}
+                          onChange={(e) => setHeadlineTh(e.target.value)}
+                          maxLength={300}
+                          placeholder="เช่น ดูแลยุทธศาสตร์กิจกรรมพัฒนาผู้เรียนมากว่า 5 ปีการศึกษา"
+                          className="w-full input-underline"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-heading mb-1">
+                          ระดับชั้น / รุ่นศิษย์เก่า / สังกัดสั้น (ภาษาไทย — ไม่บังคับ)
+                        </label>
+                        <input
+                          type="text"
+                          value={grade}
+                          onChange={(e) => setGrade(e.target.value)}
+                          maxLength={50}
+                          placeholder="เช่น ศิษย์เก่า รุ่นที่ 10 หรือ มัธยมศึกษาปีที่ 6/1"
+                          className="w-full input-underline"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className={editLang === 'en' ? 'space-y-4' : 'hidden'}>
+                  <div>
+                    <label className="block font-semibold text-heading mb-1">
+                      Full Name (English — Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={nameEn}
+                      onChange={(e) => setNameEn(e.target.value)}
+                      maxLength={200}
+                      className="w-full input-underline"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-heading mb-1">
+                      Position / Title (English — Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={positionEn}
+                      onChange={(e) => setPositionEn(e.target.value)}
+                      maxLength={200}
+                      className="w-full input-underline"
+                    />
+                  </div>
+
+                  {role === 'advisor' && (
+                    <>
+                      <div>
+                        <label className="block font-semibold text-heading mb-1">
+                          Short Card Tagline (English — Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={headlineEn}
+                          onChange={(e) => setHeadlineEn(e.target.value)}
+                          maxLength={300}
+                          className="w-full input-underline"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-heading mb-1">
+                          Grade / Alumni Cohort (English — Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={gradeEn}
+                          onChange={(e) => setGradeEn(e.target.value)}
+                          maxLength={50}
+                          className="w-full input-underline"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-heading mb-1">ปีการศึกษา (พ.ศ.) *</label>
+                  <label className="block font-semibold text-heading mb-1">รูปถ่ายบุคคล</label>
+                  <ImageUploader
+                    value={photo}
+                    onChange={(asset) => setPhoto(asset)}
+                    aspectRatioLabel="สัดส่วนแนวตั้ง 4:5 (ความละเอียดสูง)"
+                    folder="people_photos"
+                    maxDimension={1080}
+                    maxSizeMB={0.28}
+                    hideUrlTab
+                    hideAltText
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-heading mb-1">ลำดับการแสดงผล</label>
                   <input
-                    type="text"
-                    value={yearTH}
-                    onChange={(e) => setYearTH(e.target.value)}
-                    className="w-full input-underline"
-                    required
+                    type="number"
+                    value={order}
+                    onChange={(e) => setOrder(Number(e.target.value))}
+                    min={1}
+                    className="w-24 input-underline font-mono"
                   />
                 </div>
               </div>
 
+              {/* TAB 2: DETAILED PROFILE (ADVISORS ONLY) */}
               {role === 'advisor' && (
-                <div>
-                  <label className="block font-semibold text-heading mb-1">
-                    ฝ่าย *
-                  </label>
-                  <select
-                    value={advisorGroup}
-                    onChange={(e) => setAdvisorGroup(e.target.value as AdvisorGroup)}
-                    className="w-full border border-gold-border/30 p-2 rounded-sm bg-surface text-text focus:outline-none focus:border-gold"
-                  >
-                    {ADVISOR_GROUPS.map((grp) => (
-                      <option key={grp.id} value={grp.id}>
-                        {grp.label}
-                      </option>
-                    ))}
-                  </select>
+                <div className={modalTab === 'profile' ? 'space-y-6' : 'hidden'}>
+                  {profileLoading ? (
+                    <div className="p-8 text-center text-xs text-text-muted">
+                      กำลังโหลดประวัติโดยละเอียด...
+                    </div>
+                  ) : (
+                    <>
+                      {/* Section A: PDPA Consent & Publishing Gate */}
+                      <div className="p-4 bg-surface border border-gold-border/30 rounded-sm space-y-3">
+                        <div className="flex items-center gap-2 text-heading font-semibold">
+                          <ShieldCheck size={16} weight="light" className="text-gold-text" />
+                          <span>การเผยแพร่และความยินยอม (PDPA)</span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-sm bg-surface-elevated border border-gold-border/20 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={publishProfile}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setProfileTouched(true);
+                                setPublishProfile(checked);
+                                if (!checked) setProfilePublished(false);
+                              }}
+                              className="mt-0.5 accent-brand"
+                            />
+                            <div>
+                              <div className="font-semibold text-heading">
+                                ยินยอมให้เผยแพร่ประวัติสาธารณะ
+                              </div>
+                              <div className="text-[11px] text-text-muted">
+                                จำเป็นต้องติ๊กก่อนจึงจะเปิดเผยแพร่ปุ่ม &quot;อ่านประวัติ&quot; ได้
+                              </div>
+                            </div>
+                          </label>
+
+                          <label
+                            className={`flex items-start gap-2.5 p-2.5 rounded-sm border ${
+                              publishProfile
+                                ? 'bg-surface-elevated border-gold-border/20 cursor-pointer'
+                                : 'bg-bg-alt/50 border-gold-border/10 opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={!publishProfile}
+                              checked={profilePublished && publishProfile}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setProfilePublished(e.target.checked);
+                              }}
+                              className="mt-0.5 accent-brand"
+                            />
+                            <div>
+                              <div className="font-semibold text-heading">
+                                เผยแพร่ประวัติบนหน้า /about/advisors
+                              </div>
+                              <div className="text-[11px] text-text-muted">
+                                เมื่อเปิดใช้งาน การ์ดจะแสดงปุ่ม &quot;อ่านประวัติ&quot; ทันที
+                              </div>
+                            </div>
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <label className="block font-medium text-heading mb-1">
+                              แหล่งที่มาของความยินยอม
+                            </label>
+                            <select
+                              value={consentBasis}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setConsentBasis(e.target.value as 'admin_recorded' | 'self');
+                              }}
+                              className="w-full border border-gold-border/30 bg-surface-elevated text-text p-2 rounded-sm focus:outline-none focus:border-gold"
+                            >
+                              <option value="admin_recorded">
+                                ผู้ดูแลระบบบันทึก (ได้รับความยินยอมแล้ว)
+                              </option>
+                              <option value="self">เจ้าตัวแจ้งความประสงค์ด้วยตนเอง</option>
+                            </select>
+                          </div>
+
+                          <label className="flex items-start gap-2.5 p-2.5 rounded-sm bg-surface-elevated border border-gold-border/20 cursor-pointer self-end">
+                            <input
+                              type="checkbox"
+                              checked={publishContacts}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setPublishContacts(e.target.checked);
+                              }}
+                              className="mt-0.5 accent-brand"
+                            />
+                            <div>
+                              <div className="font-semibold text-heading">
+                                ยินยอมแสดงโซเชียลมีเดียส่วนตัว
+                              </div>
+                              <div className="text-[11px] text-text-muted">
+                                หากไม่ติ๊ก ระบบจะไม่บันทึกและไม่แสดงลิงก์โซเชียลส่วนตัว
+                              </div>
+                            </div>
+                          </label>
+                        </div>
+
+                        <div>
+                          <label className="block font-medium text-heading mb-1">
+                            บันทึกหลักฐานความยินยอม (เก็บเป็นความลับ เฉพาะผู้ดูแลระบบ)
+                          </label>
+                          <textarea
+                            rows={2}
+                            maxLength={2000}
+                            value={evidenceNote}
+                            onChange={(e) => {
+                              setProfileTouched(true);
+                              setEvidenceNote(e.target.value);
+                            }}
+                            placeholder="เช่น ได้รับคำยินยอมทาง LINE / เอกสารลงนามเมื่อ..."
+                            className="w-full border border-gold-border/30 bg-surface-elevated text-text p-2 rounded-sm focus:outline-none focus:border-gold"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Shared Lang Tabs for Tab 2 */}
+                      <AdminLangTabs
+                        value={editLang}
+                        onChange={setEditLang}
+                        enReady={hasAnyEnTranslation(bioEn, profileQuoteEn)}
+                      />
+
+                      {/* Section B: Bio, Since Year & Quote */}
+                      <div className="p-4 bg-surface border border-gold-border/25 rounded-sm space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+                          <div>
+                            <label className="block font-semibold text-heading mb-1">
+                              ปีที่เริ่มร่วมงานกับองค์การฯ (พ.ศ.)
+                            </label>
+                            <input
+                              type="number"
+                              min={2400}
+                              max={2700}
+                              placeholder="เช่น 2564"
+                              value={sinceYearTH}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setSinceYearTH(e.target.value);
+                              }}
+                              className="w-full input-underline font-mono"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 text-[11px] text-text-muted">
+                            ระบบคำนวณประสบการณ์รวมจากเส้นทางการทำงานอัตโนมัติ:{' '}
+                            <span className="font-semibold text-heading">
+                              {liveExperienceYears} ปีการศึกษา
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className={editLang === 'th' ? 'space-y-3' : 'hidden'}>
+                          <div>
+                            <label className="block font-semibold text-heading mb-1">
+                              ประวัติโดยสังเขป / เกี่ยวกับ (ภาษาไทย)
+                            </label>
+                            <textarea
+                              rows={4}
+                              maxLength={5000}
+                              value={bioTh}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setBioTh(e.target.value);
+                              }}
+                              placeholder="แนะนำบทบาท ประสบการณ์ และความถนัด..."
+                              className="w-full border border-gold-border/30 bg-surface-elevated text-text p-2.5 rounded-sm focus:outline-none focus:border-gold leading-relaxed"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-heading mb-1">
+                              คำคม / ปณิธานการทำงาน (ภาษาไทย — ไม่บังคับ)
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={1000}
+                              value={profileQuoteTh}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setProfileQuoteTh(e.target.value);
+                              }}
+                              className="w-full input-underline"
+                            />
+                          </div>
+                        </div>
+
+                        <div className={editLang === 'en' ? 'space-y-3' : 'hidden'}>
+                          <div>
+                            <label className="block font-semibold text-heading mb-1">
+                              About / Biography (English — Optional)
+                            </label>
+                            <textarea
+                              rows={4}
+                              maxLength={5000}
+                              value={bioEn}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setBioEn(e.target.value);
+                              }}
+                              className="w-full border border-gold-border/30 bg-surface-elevated text-text p-2.5 rounded-sm focus:outline-none focus:border-gold leading-relaxed"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-heading mb-1">
+                              Quote / Motto (English — Optional)
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={1000}
+                              value={profileQuoteEn}
+                              onChange={(e) => {
+                                setProfileTouched(true);
+                                setProfileQuoteEn(e.target.value);
+                              }}
+                              className="w-full input-underline"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section C: Career Timeline */}
+                      <div className="p-4 bg-surface border border-gold-border/25 rounded-sm space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 font-semibold text-heading">
+                            <Briefcase size={16} weight="light" className="text-gold-text" />
+                            <span>
+                              เส้นทางการทำงานรายปีการศึกษา ({careerDraft.length}/40)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleAddCareerEntry}
+                            disabled={careerDraft.length >= 40}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover disabled:opacity-50 text-[11px] font-medium"
+                          >
+                            <Plus size={13} weight="bold" />
+                            <span>เพิ่มช่วงการทำงาน</span>
+                          </button>
+                        </div>
+
+                        {careerDraft.length === 0 ? (
+                          <p className="text-[11px] text-text-muted py-2">
+                            ยังไม่มีรายการเส้นทางการทำงาน กด &quot;+ เพิ่มช่วงการทำงาน&quot; เพื่อเริ่มต้น
+                          </p>
+                        ) : (
+                          <div className="space-y-3">
+                            {careerDraft.map((entry, idx) => (
+                              <div
+                                key={entry.id}
+                                className="p-3.5 bg-surface-elevated border border-gold-border/25 rounded-sm space-y-3"
+                              >
+                                <div className="flex items-center justify-between gap-2 border-b border-gold-border/15 pb-2">
+                                  <span className="font-semibold text-heading text-[11px]">
+                                    ช่วงที่ {idx + 1}
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMoveCareer(idx, -1)}
+                                      disabled={idx === 0}
+                                      title="เลื่อนขึ้น"
+                                      className="p-1 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-35"
+                                    >
+                                      <ArrowUp size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMoveCareer(idx, 1)}
+                                      disabled={idx === careerDraft.length - 1}
+                                      title="เลื่อนลง"
+                                      className="p-1 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-35"
+                                    >
+                                      <ArrowDown size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveCareer(idx)}
+                                      title="ลบรายการ"
+                                      className="p-1 text-error border border-error/25 rounded-sm hover:bg-error-bg"
+                                    >
+                                      <Trash size={12} />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-heading mb-1">
+                                      ปีเริ่ม (พ.ศ.) *
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={2400}
+                                      max={2700}
+                                      value={entry.fromYearTH}
+                                      onChange={(e) =>
+                                        handleUpdateCareerField(idx, 'fromYearTH', e.target.value)
+                                      }
+                                      className="w-full input-underline font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-heading mb-1">
+                                      ปีสิ้นสุด (เว้นว่าง = ปัจจุบัน)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={2400}
+                                      max={2700}
+                                      placeholder="ปัจจุบัน"
+                                      value={entry.toYearTH}
+                                      onChange={(e) =>
+                                        handleUpdateCareerField(idx, 'toYearTH', e.target.value)
+                                      }
+                                      className="w-full input-underline font-mono"
+                                    />
+                                  </div>
+                                </div>
+
+                                {editLang === 'th' ? (
+                                  <div className="space-y-2.5">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                      <div>
+                                        <label className="block text-[11px] font-medium text-heading mb-1">
+                                          บทบาท / ตำแหน่ง (ไทย) *
+                                        </label>
+                                        <input
+                                          type="text"
+                                          maxLength={200}
+                                          value={entry.roleTh}
+                                          onChange={(e) =>
+                                            handleUpdateCareerField(idx, 'roleTh', e.target.value)
+                                          }
+                                          className="w-full input-underline"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[11px] font-medium text-heading mb-1">
+                                          หน่วยงาน / ฝ่าย (ไทย) *
+                                        </label>
+                                        <input
+                                          type="text"
+                                          maxLength={200}
+                                          value={entry.orgTh}
+                                          onChange={(e) =>
+                                            handleUpdateCareerField(idx, 'orgTh', e.target.value)
+                                          }
+                                          className="w-full input-underline"
+                                        />
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        คำอธิบายบทบาท (ไทย — ไม่บังคับ)
+                                      </label>
+                                      <textarea
+                                        rows={2}
+                                        maxLength={1500}
+                                        value={entry.descTh}
+                                        onChange={(e) =>
+                                          handleUpdateCareerField(idx, 'descTh', e.target.value)
+                                        }
+                                        className="w-full border border-gold-border/25 bg-surface p-2 rounded-sm focus:outline-none focus:border-gold"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        ภารกิจเด่น (ไทย — บรรทัดละ 1 ข้อ สูงสุด 15 ข้อ)
+                                      </label>
+                                      <textarea
+                                        rows={2}
+                                        value={entry.highlightsTh}
+                                        onChange={(e) =>
+                                          handleUpdateCareerField(
+                                            idx,
+                                            'highlightsTh',
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="ผลักดันระบบ...\nนิเทศโครงการ..."
+                                        className="w-full border border-gold-border/25 bg-surface p-2 rounded-sm focus:outline-none focus:border-gold"
+                                      />
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-2.5">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                      <div>
+                                        <label className="block text-[11px] font-medium text-heading mb-1">
+                                          Role / Position (English)
+                                        </label>
+                                        <input
+                                          type="text"
+                                          maxLength={200}
+                                          value={entry.roleEn}
+                                          onChange={(e) =>
+                                            handleUpdateCareerField(idx, 'roleEn', e.target.value)
+                                          }
+                                          className="w-full input-underline"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[11px] font-medium text-heading mb-1">
+                                          Organization / Division (English)
+                                        </label>
+                                        <input
+                                          type="text"
+                                          maxLength={200}
+                                          value={entry.orgEn}
+                                          onChange={(e) =>
+                                            handleUpdateCareerField(idx, 'orgEn', e.target.value)
+                                          }
+                                          className="w-full input-underline"
+                                        />
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        Description (English)
+                                      </label>
+                                      <textarea
+                                        rows={2}
+                                        maxLength={1500}
+                                        value={entry.descEn}
+                                        onChange={(e) =>
+                                          handleUpdateCareerField(idx, 'descEn', e.target.value)
+                                        }
+                                        className="w-full border border-gold-border/25 bg-surface p-2 rounded-sm focus:outline-none focus:border-gold"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        Highlights (English — one per line matching Thai lines)
+                                      </label>
+                                      <textarea
+                                        rows={2}
+                                        value={entry.highlightsEn}
+                                        onChange={(e) =>
+                                          handleUpdateCareerField(
+                                            idx,
+                                            'highlightsEn',
+                                            e.target.value
+                                          )
+                                        }
+                                        className="w-full border border-gold-border/25 bg-surface p-2 rounded-sm focus:outline-none focus:border-gold"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Section D: Achievements & Awards */}
+                      <div className="p-4 bg-surface border border-gold-border/25 rounded-sm space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 font-semibold text-heading">
+                            <Trophy size={16} weight="light" className="text-gold-text" />
+                            <span>ผลงานและรางวัล ({achievementsDraft.length}/50)</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleAddAchievement}
+                            disabled={achievementsDraft.length >= 50}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover disabled:opacity-50 text-[11px] font-medium"
+                          >
+                            <Plus size={13} weight="bold" />
+                            <span>เพิ่มผลงาน / รางวัล</span>
+                          </button>
+                        </div>
+
+                        {achievementsDraft.length === 0 ? (
+                          <p className="text-[11px] text-text-muted py-2">
+                            ยังไม่มีรายการผลงาน / รางวัล
+                          </p>
+                        ) : (
+                          <div className="space-y-3">
+                            {achievementsDraft.map((ach, idx) => (
+                              <div
+                                key={ach.id}
+                                className="p-3.5 bg-surface-elevated border border-gold-border/25 rounded-sm space-y-2.5"
+                              >
+                                <div className="flex items-center justify-between border-b border-gold-border/15 pb-1.5">
+                                  <span className="font-semibold text-heading text-[11px]">
+                                    รางวัลที่ {idx + 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveAchievement(idx)}
+                                    className="p-1 text-error border border-error/25 rounded-sm hover:bg-error-bg"
+                                  >
+                                    <Trash size={12} />
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-heading mb-1">
+                                      ปีที่ได้รับ (พ.ศ.) *
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={2400}
+                                      max={2700}
+                                      value={ach.yearTH}
+                                      onChange={(e) =>
+                                        handleUpdateAchievementField(idx, 'yearTH', e.target.value)
+                                      }
+                                      className="w-full input-underline font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-heading mb-1">
+                                      ระดับรางวัล
+                                    </label>
+                                    <select
+                                      value={ach.level}
+                                      onChange={(e) =>
+                                        handleUpdateAchievementField(idx, 'level', e.target.value)
+                                      }
+                                      className="w-full border border-gold-border/30 bg-surface text-text p-2 rounded-sm focus:outline-none focus:border-gold"
+                                    >
+                                      {ACHIEVEMENT_LEVEL_OPTIONS.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+
+                                {editLang === 'th' ? (
+                                  <div className="space-y-2">
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        ชื่อรางวัล / ผลงาน (ไทย) *
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={300}
+                                        value={ach.titleTh}
+                                        onChange={(e) =>
+                                          handleUpdateAchievementField(
+                                            idx,
+                                            'titleTh',
+                                            e.target.value
+                                          )
+                                        }
+                                        className="w-full input-underline"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        หมายเหตุ / หน่วยงานผู้มอบ (ไทย — ไม่บังคับ)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={500}
+                                        value={ach.noteTh}
+                                        onChange={(e) =>
+                                          handleUpdateAchievementField(
+                                            idx,
+                                            'noteTh',
+                                            e.target.value
+                                          )
+                                        }
+                                        className="w-full input-underline"
+                                      />
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-2">
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        Award / Achievement Title (English)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={300}
+                                        value={ach.titleEn}
+                                        onChange={(e) =>
+                                          handleUpdateAchievementField(
+                                            idx,
+                                            'titleEn',
+                                            e.target.value
+                                          )
+                                        }
+                                        className="w-full input-underline"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-heading mb-1">
+                                        Issuing Body / Note (English)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={500}
+                                        value={ach.noteEn}
+                                        onChange={(e) =>
+                                          handleUpdateAchievementField(
+                                            idx,
+                                            'noteEn',
+                                            e.target.value
+                                          )
+                                        }
+                                        className="w-full input-underline"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Section E: Tag Editors (AdviseOn & Skills) */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {/* AdviseOn */}
+                        <div className="p-4 bg-surface border border-gold-border/25 rounded-sm space-y-3">
+                          <div className="font-semibold text-heading">
+                            เรื่องที่ให้คำปรึกษาได้ ({adviseOnDraft.length}/30)
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {adviseOnDraft.map((tag, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-elevated border border-gold-border/30 rounded-sm text-[11px] text-heading"
+                              >
+                                <span>
+                                  {tag.th}
+                                  {tag.en ? ` (${tag.en})` : ''}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveTag('adviseOn', idx)}
+                                  className="text-error hover:opacity-75 font-bold"
+                                  aria-label={`ลบ ${tag.th}`}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="space-y-2 pt-1">
+                            <input
+                              type="text"
+                              maxLength={150}
+                              value={newAdviseTh}
+                              onChange={(e) => setNewAdviseTh(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddTag('adviseOn');
+                                }
+                              }}
+                              placeholder="หัวข้อภาษาไทย (เช่น การเขียนโครงการ)"
+                              className="w-full input-underline"
+                            />
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                maxLength={150}
+                                value={newAdviseEn}
+                                onChange={(e) => setNewAdviseEn(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddTag('adviseOn');
+                                  }
+                                }}
+                                placeholder="English label (ไม่บังคับ)"
+                                className="flex-1 input-underline"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleAddTag('adviseOn')}
+                                disabled={!newAdviseTh.trim() || adviseOnDraft.length >= 30}
+                                className="px-3 py-1 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover disabled:opacity-50 text-[11px]"
+                              >
+                                + เพิ่ม
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Skills */}
+                        <div className="p-4 bg-surface border border-gold-border/25 rounded-sm space-y-3">
+                          <div className="font-semibold text-heading">
+                            ทักษะและความเชี่ยวชาญ ({skillsDraft.length}/30)
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {skillsDraft.map((tag, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-elevated border border-gold-border/30 rounded-sm text-[11px] text-heading"
+                              >
+                                <span>
+                                  {tag.th}
+                                  {tag.en ? ` (${tag.en})` : ''}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveTag('skills', idx)}
+                                  className="text-error hover:opacity-75 font-bold"
+                                  aria-label={`ลบ ${tag.th}`}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="space-y-2 pt-1">
+                            <input
+                              type="text"
+                              maxLength={150}
+                              value={newSkillTh}
+                              onChange={(e) => setNewSkillTh(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddTag('skills');
+                                }
+                              }}
+                              placeholder="ทักษะภาษาไทย (เช่น การนิเทศโครงการ)"
+                              className="w-full input-underline"
+                            />
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                maxLength={150}
+                                value={newSkillEn}
+                                onChange={(e) => setNewSkillEn(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddTag('skills');
+                                  }
+                                }}
+                                placeholder="English label (ไม่บังคับ)"
+                                className="flex-1 input-underline"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleAddTag('skills')}
+                                disabled={!newSkillTh.trim() || skillsDraft.length >= 30}
+                                className="px-3 py-1 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover disabled:opacity-50 text-[11px]"
+                              >
+                                + เพิ่ม
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section F: Social Contacts (Strict Allowlist + Consent Gate) */}
+                      <div className="p-4 bg-surface border border-gold-border/25 rounded-sm space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-heading">
+                            ช่องทางติดต่อส่วนตัว (เฉพาะที่อนุญาต)
+                          </span>
+                          {!publishContacts && (
+                            <span className="text-[11px] text-warning font-medium">
+                              ปิดการแสดงผลอยู่ (ต้องติ๊ก &quot;ยินยอมแสดงโซเชียลมีเดียส่วนตัว&quot; ด้านบนก่อนบันทึก)
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {CONTACT_PLATFORMS.map((p) => {
+                            const val = contactsDraft[p.key] || '';
+                            const invalid =
+                              publishContacts &&
+                              val.trim().length > 0 &&
+                              !sanitizeSocialContact(p.key, val);
+                            return (
+                              <div key={p.key}>
+                                <label className="block text-[11px] font-medium text-heading mb-1">
+                                  {p.label}
+                                </label>
+                                <input
+                                  type="text"
+                                  disabled={!publishContacts}
+                                  maxLength={250}
+                                  value={val}
+                                  onChange={(e) => {
+                                    setProfileTouched(true);
+                                    setContactsDraft((prev) => ({
+                                      ...prev,
+                                      [p.key]: e.target.value,
+                                    }));
+                                  }}
+                                  placeholder={p.placeholder}
+                                  className={`w-full input-underline disabled:opacity-50 ${
+                                    invalid ? 'border-b-error text-error' : ''
+                                  }`}
+                                />
+                                {invalid && (
+                                  <p className="text-[10px] text-error mt-0.5">
+                                    รูปแบบ URL หรือชื่อผู้ใช้ไม่ถูกต้อง
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
-              <AdminLangTabs
-                value={editLang}
-                onChange={setEditLang}
-                enReady={hasAnyEnTranslation(nameEn, positionEn)}
-              />
+              {/* Footer Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gold-border/20">
+                {role === 'advisor' && modalTab === 'basic' && (
+                  <button
+                    type="button"
+                    onClick={() => setModalTab('profile')}
+                    className="px-3.5 py-2 border border-gold-border/40 text-accent hover:bg-brand-soft/40 rounded-sm transition-colors text-xs font-medium"
+                  >
+                    ถัดไป: กรอกประวัติโดยละเอียด →
+                  </button>
+                )}
 
-              <div className={editLang === 'th' ? 'space-y-4' : 'hidden'}>
-                <div>
-                  <label className="block font-semibold text-heading mb-1">ชื่อ-นามสกุล (ภาษาไทย) *</label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full input-underline"
-                    required
-                  />
+                <div className="flex items-center gap-3 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(false)}
+                    className="px-4 py-2 border border-gold-border/30 text-text rounded-sm hover:bg-bg-alt transition-colors"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || profileLoading}
+                    className="px-6 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors"
+                  >
+                    {saving ? 'กำลังบันทึก...' : editingItem ? 'ยืนยัน' : 'บันทึก'}
+                  </button>
                 </div>
-
-                <div>
-                  <label className="block font-semibold text-heading mb-1">ตำแหน่ง (ภาษาไทย) *</label>
-                  <input
-                    type="text"
-                    value={position}
-                    onChange={(e) => setPosition(e.target.value)}
-                    className="w-full input-underline"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className={editLang === 'en' ? 'space-y-4' : 'hidden'}>
-                <div>
-                  <label className="block font-semibold text-heading mb-1">Full Name (English — Optional)</label>
-                  <input
-                    type="text"
-                    value={nameEn}
-                    onChange={(e) => setNameEn(e.target.value)}
-                    className="w-full input-underline"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-heading mb-1">Position / Title (English — Optional)</label>
-                  <input
-                    type="text"
-                    value={positionEn}
-                    onChange={(e) => setPositionEn(e.target.value)}
-                    className="w-full input-underline"
-                  />
-                </div>
-              </div>
-
-              {/* อัปโหลดรูปถ่ายบุคคล (ใช้ร่วมกันทั้งสองภาษา) */}
-              <div>
-                <label className="block font-semibold text-heading mb-1">
-                  รูปถ่ายบุคคล
-                </label>
-                <ImageUploader
-                  value={photo}
-                  onChange={(asset) => setPhoto(asset)}
-                  aspectRatioLabel="สัดส่วนแนวตั้ง 4:5 (ความละเอียดสูง)"
-                  folder="people_photos"
-                  maxDimension={1080}
-                  maxSizeMB={0.28}
-                  hideUrlTab
-                  hideAltText
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-heading mb-1">ลำดับการแสดงผล</label>
-                <input
-                  type="number"
-                  value={order}
-                  onChange={(e) => setOrder(Number(e.target.value))}
-                  min={1}
-                  className="w-24 input-underline font-mono"
-                />
-              </div>
-
-              <div className="flex justify-end gap-3 pt-4 border-t border-gold-border/20">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border border-gold-border/30 text-text rounded-sm hover:bg-bg-alt transition-colors"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-6 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover transition-colors"
-                >
-                  {saving ? 'กำลังบันทึก...' : editingItem ? 'ยืนยัน' : 'บันทึก'}
-                </button>
               </div>
             </form>
           </div>
         </div>
       )}
 
+      {/* Live Preview Drawer */}
+      {showProfilePreview && previewData && (
+        <PersonProfileDrawer
+          mode="drawer"
+          isPreview
+          zIndexClassName="z-[70]"
+          person={previewData.person}
+          profile={previewData.profile}
+          groupLabel={
+            advisorType === 'student'
+              ? '๐๒ ที่ปรึกษาฝ่ายนักเรียน · ผู้มีประสบการณ์'
+              : '๐๑ ที่ปรึกษาฝ่ายครู'
+          }
+          onClose={() => setShowProfilePreview(false)}
+        />
+      )}
+
       {deleteTarget && (
         <div className="fixed inset-0 z-[60] bg-overlay-backdrop backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-surface border border-gold-border/50 rounded-sm max-w-md w-full p-6 space-y-4 shadow-2xl">
-            <h3 className="font-serif text-lg font-semibold text-heading">
-              ยืนยันการลบข้อมูล
-            </h3>
+            <h3 className="font-serif text-lg font-semibold text-heading">ยืนยันการลบข้อมูล</h3>
             <p className="text-xs text-text-muted leading-relaxed">
               คุณแน่ใจว่าต้องการลบข้อมูล{' '}
               <span className="font-semibold text-heading">{deleteTarget.name}</span>{' '}
-              หรือไม่? การลบไม่สามารถกู้คืนได้
+              หรือไม่? การลบไม่สามารถกู้คืนได้ (รวมถึงประวัติโดยละเอียดหากมี)
             </p>
             <div className="flex justify-end gap-3 pt-3 border-t border-gold-border/20">
               <button

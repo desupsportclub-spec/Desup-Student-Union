@@ -25,6 +25,7 @@ const AboutEmblem = lazyWithRetry(() => import('./pages/about/AboutEmblem').then
 const AboutAuthority = lazyWithRetry(() => import('./pages/about/AboutAuthority').then(m => ({ default: m.AboutAuthority })));
 const AboutBoard = lazyWithRetry(() => import('./pages/about/AboutBoard').then(m => ({ default: m.AboutBoard })));
 const AboutAdvisors = lazyWithRetry(() => import('./pages/about/AboutAdvisors').then(m => ({ default: m.AboutAdvisors })));
+const AdvisorProfileRoute = lazyWithRetry(() => import('./pages/about/AdvisorProfileRoute').then(m => ({ default: m.AdvisorProfileRoute })));
 const AboutHall = lazyWithRetry(() => import('./pages/about/AboutHall').then(m => ({ default: m.AboutHall })));
 const AboutSongs = lazyWithRetry(() => import('./pages/about/AboutSongs').then(m => ({ default: m.AboutSongs })));
 const Complaint = lazyWithRetry(() => import('./pages/Complaint').then(m => ({ default: m.Complaint })));
@@ -145,6 +146,16 @@ const publicChildrenRoutes: RouteObject[] = [
         <AboutAdvisors />
       </Suspense>
     ),
+    children: [
+      {
+        path: ':personId',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AdvisorProfileRoute />
+          </Suspense>
+        ),
+      },
+    ],
   },
   {
     path: 'about/hall',
