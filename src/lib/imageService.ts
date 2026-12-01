@@ -13,9 +13,10 @@ export interface UploadOptions {
   alt?: string;
 }
 
-const DIRECT_BASE64_DEFAULT_MB = 0.18;
-const CLOUDINARY_DEFAULT_MB = 0.4;
-const DIRECT_BASE64_HARD_CEILING_BYTES = 320 * 1024; // ~430 KB base64 string max per image
+const DIRECT_BASE64_DEFAULT_MB = 0.26;
+const CLOUDINARY_DEFAULT_MB = 0.5;
+const DIRECT_BASE64_HARD_CEILING_BYTES = 380 * 1024; // ~506 KB base64 string max per image (safely below 1 MiB Firestore doc cap)
+const PASSTHROUGH_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 let cachedWebpEncodeSupport: boolean | null = null;
 
@@ -126,21 +127,95 @@ async function loadDrawableFromBlob(blob: Blob): Promise<{
   });
 }
 
+/**
+ * Multi-step (0.5x halving) canvas downscaler prevents aliasing/pixelation when shrinking
+ * high-resolution camera photos (> 2x reduction) down to portrait/card dimensions.
+ */
+function renderResampledCanvas(
+  source: CanvasImageSource,
+  origW: number,
+  origH: number,
+  targetW: number,
+  targetH: number,
+  fillWhiteBg: boolean
+): HTMLCanvasElement | null {
+  let currSource: CanvasImageSource = source;
+  let currW = origW;
+  let currH = origH;
+  const tempCanvases: HTMLCanvasElement[] = [];
+
+  try {
+    while (currW * 0.5 > targetW * 1.15 && currH * 0.5 > targetH * 1.15) {
+      const nextW = Math.max(targetW, Math.round(currW * 0.5));
+      const nextH = Math.max(targetH, Math.round(currH * 0.5));
+      const stepCanvas = document.createElement('canvas');
+      stepCanvas.width = nextW;
+      stepCanvas.height = nextH;
+      const stepCtx = stepCanvas.getContext('2d');
+      if (!stepCtx) break;
+      stepCtx.imageSmoothingEnabled = true;
+      stepCtx.imageSmoothingQuality = 'high';
+      stepCtx.drawImage(currSource, 0, 0, nextW, nextH);
+      tempCanvases.push(stepCanvas);
+      currSource = stepCanvas;
+      currW = nextW;
+      currH = nextH;
+    }
+
+    const finalCanvas = document.createElement('canvas');
+    finalCanvas.width = targetW;
+    finalCanvas.height = targetH;
+    const ctx = finalCanvas.getContext('2d');
+    if (!ctx) return null;
+
+    if (fillWhiteBg) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, targetW, targetH);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(currSource, 0, 0, targetW, targetH);
+    return finalCanvas;
+  } finally {
+    // Release intermediate stepping canvases cleanly
+    for (const c of tempCanvases) {
+      c.width = 0;
+      c.height = 0;
+    }
+  }
+}
+
 async function compressBlobNative(
   inputBlob: Blob,
   maxDimension: number,
   targetBytes: number
-): Promise<{ blob: Blob; mimeType: 'image/webp' | 'image/jpeg'; width: number; height: number }> {
+): Promise<{ blob: Blob; mimeType: string; width: number; height: number }> {
   const mimeType = getPreferredMimeType();
   const drawable = await loadDrawableFromBlob(inputBlob);
 
   try {
     const origW = Math.max(1, drawable.width);
     const origH = Math.max(1, drawable.height);
+
+    // Keep original file untouched (no generational loss) if already within dimension & size limits
+    if (
+      Math.max(origW, origH) <= maxDimension &&
+      inputBlob.size <= targetBytes &&
+      PASSTHROUGH_IMAGE_TYPES.has(inputBlob.type)
+    ) {
+      return {
+        blob: inputBlob,
+        mimeType: inputBlob.type,
+        width: origW,
+        height: origH,
+      };
+    }
+
     const baseScale = Math.min(1, maxDimension / Math.max(origW, origH));
 
-    const dimensionScales = [1, 0.78, 0.58, 0.42];
-    const qualitySteps = [0.82, 0.7, 0.56, 0.44];
+    const dimensionScales = [1, 0.85, 0.72, 0.58];
+    const primaryQualitySteps = [0.92, 0.86, 0.8, 0.72];
+    const fallbackQualitySteps = [0.84, 0.76, 0.68];
 
     let bestBlob: Blob | null = null;
     let bestWidth = Math.max(1, Math.round(origW * baseScale));
@@ -151,21 +226,17 @@ async function compressBlobNative(
       const w = Math.max(1, Math.round(origW * dimScale));
       const h = Math.max(1, Math.round(origH * dimScale));
 
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) break;
+      const canvas = renderResampledCanvas(
+        drawable.source,
+        origW,
+        origH,
+        w,
+        h,
+        mimeType === 'image/jpeg'
+      );
+      if (!canvas) break;
 
-      if (mimeType === 'image/jpeg') {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, w, h);
-      }
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(drawable.source, 0, 0, w, h);
-
-      const qList = sIdx === 0 ? qualitySteps : [0.68, 0.52, 0.4];
+      const qList = sIdx === 0 ? primaryQualitySteps : fallbackQualitySteps;
       for (const q of qList) {
         const out = await canvasToBlobAsync(canvas, mimeType, q);
         if (!out) continue;
@@ -175,9 +246,13 @@ async function compressBlobNative(
           bestHeight = h;
         }
         if (out.size <= targetBytes) {
+          canvas.width = 0;
+          canvas.height = 0;
           return { blob: out, mimeType, width: w, height: h };
         }
       }
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     if (bestBlob) {
@@ -204,14 +279,20 @@ export async function compressImageFile(file: File, options?: UploadOptions): Pr
     options?.maxSizeMB ??
     (SITE_CONFIG.imageProvider === 'cloudinary' ? CLOUDINARY_DEFAULT_MB : DIRECT_BASE64_DEFAULT_MB);
   const targetBytes = Math.max(40 * 1024, Math.round(maxSizeMB * 1024 * 1024));
-  const mimeType = getPreferredMimeType();
-  const ext = mimeType === 'image/webp' ? 'webp' : 'jpg';
+  const preferredMime = getPreferredMimeType();
   const baseName = (file.name || 'image').replace(/\.[^/.]+$/, '');
 
   try {
     const result = await compressBlobNative(file, maxDimension, targetBytes);
+    const ext =
+      result.mimeType === 'image/png'
+        ? 'png'
+        : result.mimeType === 'image/webp'
+        ? 'webp'
+        : 'jpg';
     return new File([result.blob], `${baseName}.${ext}`, { type: result.mimeType });
   } catch (nativeErr) {
+    const ext = preferredMime === 'image/webp' ? 'webp' : 'jpg';
     // Fallback to dynamic browser-image-compression without WebWorker (avoids Safari stalls)
     try {
       const { default: imageCompression } = await import('browser-image-compression');
@@ -220,14 +301,14 @@ export async function compressImageFile(file: File, options?: UploadOptions): Pr
           maxSizeMB,
           maxWidthOrHeight: maxDimension,
           useWebWorker: false,
-          fileType: mimeType,
-          initialQuality: 0.8,
+          fileType: preferredMime,
+          initialQuality: 0.9,
         }),
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('Image compression timeout')), 12000)
         ),
       ]);
-      return new File([compressedBlob], `${baseName}.${ext}`, { type: mimeType });
+      return new File([compressedBlob], `${baseName}.${ext}`, { type: preferredMime });
     } catch {
       console.warn('Client compression failed:', nativeErr);
       throw new Error('ไม่สามารถประมวลผลไฟล์รูปภาพนี้ได้ กรุณาลองเลือกไฟล์ JPG หรือ PNG');

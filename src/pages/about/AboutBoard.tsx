@@ -141,7 +141,7 @@ export const AboutBoard: React.FC = () => {
                         alt={nameRes.text}
                         loading="lazy"
                         decoding="async"
-                        className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500 ease-out"
+                        className="w-full h-full object-cover object-top grayscale group-hover:grayscale-0 transition-all duration-500 ease-out"
                       />
                     )}
                   </div>

@@ -176,6 +176,10 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
           <div className="flex items-center justify-between gap-2 text-xs">
             {!hideAltText ? (
               <p className="line-clamp-1 text-text-muted text-[11px]">{altText || lbl.noAlt}</p>
+            ) : typeof value === 'object' && value?.width && value?.height ? (
+              <p className="text-text-muted text-[11px] font-mono tabular-nums">
+                {value.width}×{value.height} px
+              </p>
             ) : (
               <span />
             )}

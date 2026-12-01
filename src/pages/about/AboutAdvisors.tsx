@@ -13,6 +13,7 @@ import { ADVISOR_GROUPS, resolveAdvisorGroup } from '../../config/site';
 import { useLanguage } from '../../context/LanguageContext';
 import { pickL10n } from '../../lib/l10n';
 import { FallbackLangBadge } from '../../components/common/FallbackLangBadge';
+import { buildOptimizedUrl } from '../../components/common/OptimizedImage';
 
 function filterAdvisors(list: PersonItem[]): PersonItem[] {
   return list
@@ -117,14 +118,14 @@ export const AboutAdvisors: React.FC = () => {
                           <CornerBracket position="bottom-left" />
                           <CornerBracket position="bottom-right" />
 
-                          <div className="w-40 h-48 mx-auto bg-bg-alt rounded-sm overflow-hidden border border-gold-border/20">
+                          <div className="w-40 sm:w-44 aspect-[4/5] mx-auto bg-bg-alt rounded-sm overflow-hidden border border-gold-border/20">
                             {(advisor.photo?.url || advisor.photoUrl) && (
                               <img
-                                src={advisor.photo?.url || advisor.photoUrl}
+                                src={buildOptimizedUrl(advisor.photo?.url || advisor.photoUrl, 900)}
                                 alt={nameRes.text}
                                 loading="lazy"
                                 decoding="async"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-cover object-top"
                               />
                             )}
                           </div>

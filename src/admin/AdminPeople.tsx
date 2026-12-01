@@ -23,7 +23,7 @@ function sortPeopleList(items: PersonItem[]): PersonItem[] {
 function isOversizedPersonPhoto(item: PersonItem): boolean {
   const url = item.photo?.url || item.photoUrl || '';
   const hasDupDataUrl = Boolean(item.photoUrl && item.photoUrl.startsWith('data:'));
-  const isTooLargeDataUrl = url.startsWith('data:image/') && url.length > 220_000;
+  const isTooLargeDataUrl = url.startsWith('data:image/') && url.length > 420_000;
   return hasDupDataUrl || isTooLargeDataUrl;
 }
 
@@ -257,8 +257,8 @@ export const AdminPeople: React.FC = () => {
         };
         if (srcUrl.startsWith('data:image/')) {
           nextAsset = await recompressDataUrl(srcUrl, {
-            maxDimension: 600,
-            maxSizeMB: 0.14,
+            maxDimension: 1080,
+            maxSizeMB: 0.28,
             alt: person.name,
           });
         }
@@ -775,10 +775,10 @@ export const AdminPeople: React.FC = () => {
                 <ImageUploader
                   value={photo}
                   onChange={(asset) => setPhoto(asset)}
-                  aspectRatioLabel="สัดส่วนแนวตั้ง 4:5"
+                  aspectRatioLabel="สัดส่วนแนวตั้ง 4:5 (ความละเอียดสูง)"
                   folder="people_photos"
-                  maxDimension={600}
-                  maxSizeMB={0.14}
+                  maxDimension={1080}
+                  maxSizeMB={0.28}
                   hideUrlTab
                   hideAltText
                 />
