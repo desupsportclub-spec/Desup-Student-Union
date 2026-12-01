@@ -98,6 +98,7 @@ export const Footer: React.FC = () => {
               <li><LocLink to="/about/board" className="hover:text-anchor-text transition-colors">{t('footer.boardShort')}</LocLink></li>
               <li><LocLink to="/about/advisors" className="hover:text-anchor-text transition-colors">{t('nav.aboutSub.advisors')}</LocLink></li>
               <li><LocLink to="/about/hall" className="hover:text-anchor-text transition-colors">{t('nav.aboutSub.hall')}</LocLink></li>
+              <li><LocLink to="/about/songs" className="hover:text-anchor-text transition-colors">{t('nav.aboutSub.songs')}</LocLink></li>
               <li><LocLink to="/alumni" className="hover:text-anchor-text transition-colors">{t('nav.alumni')}</LocLink></li>
             </ul>
           </div>

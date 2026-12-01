@@ -132,4 +132,14 @@ export const AlumniInboxIcon: React.FC<IconProps> = ({ className = "w-4 h-4", si
   </svg>
 );
 
+// 14. บทเพลงของโรงเรียน (School Songs)
+export const SongsIcon: React.FC<IconProps> = ({ className = "w-4 h-4", size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+    <path d="M9 17.5V6.5L19 4.5V15.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    <circle cx="6.5" cy="17.5" r="2.5" stroke="currentColor" strokeWidth="1.6" className="text-gold" />
+    <circle cx="16.5" cy="15.5" r="2.5" stroke="currentColor" strokeWidth="1.6" className="text-gold" />
+    <path d="M9 9.5L19 7.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" className="text-gold" />
+  </svg>
+);
+
 

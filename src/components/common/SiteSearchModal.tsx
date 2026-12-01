@@ -16,19 +16,22 @@ import {
   Users,
   Compass,
   ArrowRight,
+  MusicNotes,
 } from '@phosphor-icons/react';
-import { NewsItem, EventItem, DownloadItem, PersonItem, Cohort } from '../../types';
+import { NewsItem, EventItem, DownloadItem, PersonItem, Cohort, SongItem } from '../../types';
 import {
   getCachedNewsSync,
   getCachedEventsSync,
   getCachedDownloadsSync,
   getCachedPeopleSync,
   getCachedCohortsSync,
+  getCachedSongsSync,
   loadPublishedNews,
   loadPublishedEvents,
   loadDownloads,
   loadPeopleList,
   loadPublishedCohorts,
+  loadPublishedSongs,
 } from '../../lib/publicDataService';
 import { useLanguage } from '../../context/LanguageContext';
 import { pickL10n, pick } from '../../lib/l10n';
@@ -41,7 +44,7 @@ interface SiteSearchModalProps {
 
 interface SearchResultItem {
   id: string;
-  group: 'page' | 'news' | 'event' | 'download' | 'person' | 'cohort';
+  group: 'page' | 'news' | 'event' | 'download' | 'person' | 'cohort' | 'song';
   title: string;
   subtitle?: string;
   to: string;
@@ -61,6 +64,7 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
   const [downloads, setDownloads] = useState<DownloadItem[]>(() => getCachedDownloadsSync() || []);
   const [people, setPeople] = useState<PersonItem[]>(() => getCachedPeopleSync() || []);
   const [cohorts, setCohorts] = useState<Cohort[]>(() => getCachedCohortsSync() || []);
+  const [songs, setSongs] = useState<SongItem[]>(() => getCachedSongsSync() || []);
   const [loadingData, setLoadingData] = useState(false);
 
   // โหลดข้อมูลจริงทั้งหมดเมื่อเปิดหน้าต่างค้นหา (ใช้แคชทันทีหากมีอยู่แล้ว)
@@ -73,7 +77,8 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
       Boolean(getCachedEventsSync()) &&
       Boolean(getCachedDownloadsSync()) &&
       Boolean(getCachedPeopleSync()) &&
-      Boolean(getCachedCohortsSync());
+      Boolean(getCachedCohortsSync()) &&
+      Boolean(getCachedSongsSync());
 
     if (!hasAllCached) setLoadingData(true);
 
@@ -92,6 +97,9 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
       }),
       loadPublishedCohorts((items) => {
         if (active) setCohorts(items);
+      }),
+      loadPublishedSongs((items) => {
+        if (active) setSongs(items);
       }),
     ]).finally(() => {
       if (active) setLoadingData(false);
@@ -178,6 +186,14 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
         subtitle: t('nav.about'),
         to: '/about/hall',
         keywords: 'ทำเนียบนายก นายกองค์การนักเรียน ประวัติ hall of presidents',
+      },
+      {
+        id: 'page-songs',
+        group: 'page',
+        title: t('nav.aboutSub.songs'),
+        subtitle: t('search.pageHints.songs'),
+        to: '/about/songs',
+        keywords: 'บทเพลง เพลงโรงเรียน มาร์ช มหาวิทยาลัยพะเยา เนื้อเพลง school songs anthem lyrics',
       },
       {
         id: 'page-alumni',
@@ -308,8 +324,22 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
       });
     });
 
+    songs.forEach((s) => {
+      if (!s.id) return;
+      const songTitle = pick(s.title, lang).text;
+      const songCredits = s.credits ? pick(s.credits, lang).text : '';
+      items.push({
+        id: `song-${s.id}`,
+        group: 'song',
+        title: songTitle,
+        subtitle: songCredits || t(`songs.categories.${s.category}`),
+        to: `/about/songs?song=${encodeURIComponent(s.id)}`,
+        keywords: `${s.title.th} ${s.title.en || ''} ${s.credits?.th || ''} ${s.credits?.en || ''} ${s.description?.th || ''} ${s.description?.en || ''} ${s.lyrics?.th || ''} ${s.lyrics?.en || ''} เพลง song`,
+      });
+    });
+
     return items;
-  }, [staticPages, news, events, downloads, people, cohorts, lang, t]);
+  }, [staticPages, news, events, downloads, people, cohorts, songs, lang, t]);
 
   const trimmedQuery = queryText.trim().toLowerCase();
 
@@ -372,6 +402,8 @@ export const SiteSearchModal: React.FC<SiteSearchModalProps> = ({ open, onClose 
         return { label: t('search.groups.person'), Icon: Users };
       case 'cohort':
         return { label: t('search.groups.cohort'), Icon: Users };
+      case 'song':
+        return { label: t('search.groups.song'), Icon: MusicNotes };
       default:
         return { label: t('search.groups.page'), Icon: Compass };
     }

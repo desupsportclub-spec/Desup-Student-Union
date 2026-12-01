@@ -34,7 +34,8 @@
       "authority": "Powers & Duties",
       "board": "Executive Committee",
       "advisors": "Advisory Board",
-      "hall": "Hall of Presidents"
+      "hall": "Hall of Presidents",
+      "songs": "School Songs"
     },
     "alumni": "Alumni Directory",
     "news": "News",
@@ -85,12 +86,14 @@
       "event": "Event",
       "download": "Document",
       "person": "Directory",
-      "cohort": "Alumni Cohort"
+      "cohort": "Alumni Cohort",
+      "song": "Song"
     },
     "pageHints": {
       "calendar": "Student activities and schedules",
       "downloads": "Official documents and forms",
-      "alumni": "Graduating cohorts and alumni profiles"
+      "alumni": "Graduating cohorts and alumni profiles",
+      "songs": "Official school songs, curated videos, and lyrics"
     }
   },
   "theme": {
@@ -592,6 +595,10 @@
         "title": "Hall of Presidents",
         "desc": "Past and present Presidents of Demonstration School of University of Phayao Student Union."
       },
+      "songs": {
+        "title": "School Songs",
+        "desc": "Official anthology of school anthems, university songs, and Student Union songs with curated videos and lyrics."
+      },
       "complaint": {
         "title": "DeSUP CARE — Feedback & Complaints",
         "desc": "Direct and secure communication channel supporting anonymous student feedback and complaints."
@@ -858,5 +865,36 @@
     "genericDesc": "An unexpected error occurred while loading this page. Try reloading or returning to the homepage.",
     "reloadBtn": "Reload Page",
     "homeBtn": "Back to Home"
+  },
+  "songs": {
+    "eyebrowEn": "SCHOOL SONGS",
+    "eyebrowTh": "INSTITUTIONAL ARCHIVE",
+    "title": "School Songs",
+    "intro": "An official collection of school anthems, university songs, and Student Union tracks preserving our shared pride and heritage.",
+    "featuredBadge": "Featured",
+    "nowPlaying": "Now Playing",
+    "playVideoAria": "Play video: {{title}}",
+    "openOnYoutube": "Open on YouTube",
+    "noVideoBadge": "Video Not Available",
+    "noVideoTitle": "No video available for this song yet",
+    "noVideoDesc": "You may read the lyrics, credits, and background notes below.",
+    "creditsLabel": "Credits",
+    "showLyrics": "Lyrics",
+    "hideLyrics": "Hide Lyrics",
+    "playlistHeading": "Song Index",
+    "playlistCount": "{{count}} songs",
+    "allCategories": "All",
+    "categories": {
+      "anthem": "School Anthem",
+      "university": "University Song",
+      "organization": "Student Union / Activity",
+      "other": "Other Songs"
+    },
+    "emptyTitle": "No school songs available at this time",
+    "emptyDesc": "Our school song archive is currently being curated. Please check back again soon.",
+    "emptyCategoryTitle": "No songs matched this category",
+    "clearFilter": "Show All Songs",
+    "loadError": "Could not load school songs right now. Please try again.",
+    "retryBtn": "Retry"
   }
 }

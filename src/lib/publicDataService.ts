@@ -14,7 +14,7 @@ import {
   getDocFromCache,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { NewsItem, BannerItem, EventItem, PersonItem, DownloadItem, Cohort, Alumni } from '../types';
+import { NewsItem, BannerItem, EventItem, PersonItem, DownloadItem, Cohort, Alumni, SongItem } from '../types';
 
 const CACHE_TTL_MS = 60_000; // 1 minute fresh window before background refresh
 
@@ -47,6 +47,9 @@ let cohortsInFlight: Promise<Cohort[]> | null = null;
 
 const alumniCohortCache = new Map<string, CacheEntry<Alumni[]>>();
 const alumniCohortInFlight = new Map<string, Promise<Alumni[]>>();
+
+let songsCache: CacheEntry<SongItem[]> | null = null;
+let songsInFlight: Promise<SongItem[]> | null = null;
 
 function buildNewsSignature(items: NewsItem[]): string {
   return items
@@ -124,6 +127,10 @@ export function getCachedCohortsSync(): Cohort[] | null {
 
 export function getCachedAlumniByCohortSync(cohortId: string): Alumni[] | null {
   return alumniCohortCache.get(cohortId)?.data ?? null;
+}
+
+export function getCachedSongsSync(): SongItem[] | null {
+  return songsCache?.data ?? null;
 }
 
 /**
@@ -888,8 +895,99 @@ export async function loadAlumniProfile(
   return fresh;
 }
 
+function buildSongSignature(items: SongItem[]): string {
+  return items
+    .map(
+      (s) =>
+        `${s.id ?? ''}:${s.order ?? 0}:${s.featured ? 1 : 0}:${s.youtubeId ?? ''}:${s.updatedAt ?? ''}:${s.title?.th ?? ''}:${s.title?.en ?? ''}`
+    )
+    .join('|');
+}
+
+function sortSongs(items: SongItem[]): SongItem[] {
+  return [...items].sort((a, b) => {
+    const orderDiff = (a.order ?? 999) - (b.order ?? 999);
+    if (orderDiff !== 0) return orderDiff;
+    return (a.createdAt || '').localeCompare(b.createdAt || '');
+  });
+}
+
+/**
+ * Fetch published school songs with memory cache, request deduplication,
+ * and IndexedDB cache-first hydration.
+ */
+export async function loadPublishedSongs(
+  onUpdate?: (items: SongItem[]) => void,
+  forceRefresh = false
+): Promise<SongItem[]> {
+  const now = Date.now();
+  if (!forceRefresh && songsCache) {
+    onUpdate?.(songsCache.data);
+    if (now - songsCache.fetchedAt < CACHE_TTL_MS) {
+      return songsCache.data;
+    }
+    void fetchFreshSongs(onUpdate);
+    return songsCache.data;
+  }
+
+  return fetchFreshSongs(onUpdate);
+}
+
+async function fetchFreshSongs(onUpdate?: (items: SongItem[]) => void): Promise<SongItem[]> {
+  if (songsInFlight) {
+    const res = await songsInFlight;
+    onUpdate?.(res);
+    return res;
+  }
+
+  const songsQuery = query(collection(db, 'songs'), where('published', '==', true));
+
+  songsInFlight = (async () => {
+    if (!songsCache && onUpdate) {
+      try {
+        const cachedSnap = await getDocsFromCache(songsQuery);
+        if (!cachedSnap.empty) {
+          const list: SongItem[] = [];
+          cachedSnap.forEach((d) => {
+            const s = { id: d.id, ...d.data() } as SongItem;
+            if (s.published) list.push(s);
+          });
+          const sorted = sortSongs(list);
+          songsCache = {
+            data: sorted,
+            signature: buildSongSignature(sorted),
+            fetchedAt: 0,
+          };
+          onUpdate(sorted);
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    const snap = await getDocs(songsQuery);
+    const list: SongItem[] = [];
+    snap.forEach((d) => {
+      const s = { id: d.id, ...d.data() } as SongItem;
+      if (s.published) list.push(s);
+    });
+    const sorted = sortSongs(list);
+    const sig = buildSongSignature(sorted);
+    const changed = !songsCache || songsCache.signature !== sig;
+    songsCache = { data: sorted, signature: sig, fetchedAt: Date.now() };
+    if (changed) onUpdate?.(sorted);
+    return sorted;
+  })();
+
+  try {
+    return await songsInFlight;
+  } finally {
+    songsInFlight = null;
+  }
+}
+
 export function invalidatePublicDataCache(
-  target: 'news' | 'banners' | 'events' | 'people' | 'downloads' | 'cohorts' | 'alumni' | 'all' = 'all'
+  target: 'news' | 'banners' | 'events' | 'people' | 'downloads' | 'cohorts' | 'alumni' | 'songs' | 'all' = 'all'
 ): void {
   if (target === 'news' || target === 'all') newsCache = null;
   if (target === 'banners' || target === 'all') bannersCache = null;
@@ -901,4 +999,6 @@ export function invalidatePublicDataCache(
   if (target === 'downloads' || target === 'all') downloadsCache = null;
   if (target === 'cohorts' || target === 'all') cohortsCache = null;
   if (target === 'alumni' || target === 'all') alumniCohortCache.clear();
+  if (target === 'songs' || target === 'all') songsCache = null;
 }
+

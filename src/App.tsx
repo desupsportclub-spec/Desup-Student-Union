@@ -26,6 +26,7 @@ const AboutAuthority = lazyWithRetry(() => import('./pages/about/AboutAuthority'
 const AboutBoard = lazyWithRetry(() => import('./pages/about/AboutBoard').then(m => ({ default: m.AboutBoard })));
 const AboutAdvisors = lazyWithRetry(() => import('./pages/about/AboutAdvisors').then(m => ({ default: m.AboutAdvisors })));
 const AboutHall = lazyWithRetry(() => import('./pages/about/AboutHall').then(m => ({ default: m.AboutHall })));
+const AboutSongs = lazyWithRetry(() => import('./pages/about/AboutSongs').then(m => ({ default: m.AboutSongs })));
 const Complaint = lazyWithRetry(() => import('./pages/Complaint').then(m => ({ default: m.Complaint })));
 const TrackComplaint = lazyWithRetry(() => import('./pages/TrackComplaint').then(m => ({ default: m.TrackComplaint })));
 const Contact = lazyWithRetry(() => import('./pages/Contact').then(m => ({ default: m.Contact })));
@@ -44,6 +45,7 @@ const AdminNews = lazyWithRetry(() => import('./admin/AdminNews').then(m => ({ d
 const AdminEvents = lazyWithRetry(() => import('./admin/AdminEvents').then(m => ({ default: m.AdminEvents })));
 const AdminDownloads = lazyWithRetry(() => import('./admin/AdminDownloads').then(m => ({ default: m.AdminDownloads })));
 const AdminPeople = lazyWithRetry(() => import('./admin/AdminPeople').then(m => ({ default: m.AdminPeople })));
+const AdminSongs = lazyWithRetry(() => import('./admin/AdminSongs').then(m => ({ default: m.AdminSongs })));
 const AdminCohorts = lazyWithRetry(() => import('./admin/AdminCohorts').then(m => ({ default: m.AdminCohorts })));
 const AdminAlumni = lazyWithRetry(() => import('./admin/AdminAlumni').then(m => ({ default: m.AdminAlumni })));
 const AdminAlumniInbox = lazyWithRetry(() => import('./admin/AdminAlumniInbox').then(m => ({ default: m.AdminAlumniInbox })));
@@ -149,6 +151,14 @@ const publicChildrenRoutes: RouteObject[] = [
     element: (
       <Suspense fallback={<PageFallback />}>
         <AboutHall />
+      </Suspense>
+    ),
+  },
+  {
+    path: 'about/songs',
+    element: (
+      <Suspense fallback={<PageFallback />}>
+        <AboutSongs />
       </Suspense>
     ),
   },
@@ -300,6 +310,14 @@ const router = createBrowserRouter([
         element: (
           <Suspense fallback={<PageFallback />}>
             <AdminPeople />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'songs',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AdminSongs />
           </Suspense>
         ),
       },

@@ -286,6 +286,26 @@
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["referenceCode", "type", "requesterName", "requesterContact", "details", "status", "createdAt", "updatedAt"]
+    },
+    "Song": {
+      "title": "Song",
+      "description": "Official school, university, and student union songs with optional validated YouTube video ID and bilingual lyrics",
+      "type": "object",
+      "properties": {
+        "title": { "type": "object" },
+        "credits": { "type": "object" },
+        "description": { "type": "object" },
+        "lyrics": { "type": "object" },
+        "youtubeUrl": { "type": "string", "maxLength": 500 },
+        "youtubeId": { "type": "string", "maxLength": 11, "pattern": "^([A-Za-z0-9_-]{11})?$" },
+        "category": { "type": "string", "enum": ["anthem", "university", "organization", "other"] },
+        "featured": { "type": "boolean" },
+        "order": { "type": "number" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "category", "featured", "order", "published", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -307,6 +327,7 @@
     "/cohorts/{id}": { "schema": "Cohort", "description": "Published graduating cohorts for the Alumni Directory" },
     "/alumni/{id}": { "schema": "Alumni", "description": "Public approved alumni profiles gated by PDPA consent" },
     "/alumni_private/{alumniId}": { "schema": "AlumniPrivateSubmission", "description": "Private identity verification records for alumni submissions, admin-only readable" },
-    "/alumni_requests/{id}": { "schema": "AlumniRequest", "description": "Edit, removal, consent withdrawal, and missing record requests" }
+    "/alumni_requests/{id}": { "schema": "AlumniRequest", "description": "Edit, removal, consent withdrawal, and missing record requests" },
+    "/songs/{id}": { "schema": "Song", "description": "School songs directory with YouTube embed metadata and bilingual lyrics" }
   }
 }

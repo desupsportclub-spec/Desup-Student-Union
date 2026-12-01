@@ -335,3 +335,22 @@ export interface AlumniRequest {
   updatedAt: string;
 }
 
+export type SongCategory = 'anthem' | 'university' | 'organization' | 'other';
+
+export interface SongItem {
+  id?: string;
+  title: L10n;
+  credits?: L10n;
+  description?: L10n;
+  lyrics?: L10n;
+  youtubeUrl?: string;
+  youtubeId?: string;
+  category: SongCategory;
+  featured: boolean;
+  order: number;
+  published: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+

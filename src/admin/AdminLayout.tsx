@@ -33,7 +33,8 @@ import {
   SecurityIcon,
   CohortIcon,
   AlumniRosterIcon,
-  AlumniInboxIcon
+  AlumniInboxIcon,
+  SongsIcon
 } from '../components/admin/AdminIcons';
 
 const PendingBadge: React.FC<{ count: number; pulseTick: number }> = ({ count, pulseTick }) => {
@@ -95,6 +96,7 @@ const AdminLayoutShell: React.FC = () => {
     { path: '/admin/events', label: 'ปฏิทินกิจกรรม', icon: <CalendarIcon /> },
     { path: '/admin/downloads', label: 'เอกสารดาวน์โหลด', icon: <DocumentIcon /> },
     { path: '/admin/people', label: 'บุคลากร/ทำเนียบ', icon: <UsersIcon /> },
+    { path: '/admin/songs', label: 'บทเพลงของโรงเรียน', icon: <SongsIcon /> },
     { path: '/admin/cohorts', label: 'รุ่นศิษย์เก่า', icon: <CohortIcon /> },
     { path: '/admin/alumni', label: 'ทำเนียบศิษย์เก่า', icon: <AlumniRosterIcon />, exact: true },
     { path: '/admin/alumni-inbox', label: 'กล่องรับศิษย์เก่า', icon: <AlumniInboxIcon />, showAlumniBadge: true },

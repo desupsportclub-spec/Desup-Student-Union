@@ -105,6 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({ tickerItems = [] }) => {
     { to: '/about/board', label: t('nav.aboutSub.board') },
     { to: '/about/advisors', label: t('nav.aboutSub.advisors') },
     { to: '/about/hall', label: t('nav.aboutSub.hall') },
+    { to: '/about/songs', label: t('nav.aboutSub.songs') },
   ];
 
   const newsSubLinks = [
