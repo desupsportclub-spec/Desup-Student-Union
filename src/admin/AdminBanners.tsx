@@ -4,21 +4,36 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { collection, getDocs, doc, setDoc, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, getDocsFromCache, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { BannerItem, ImageAsset } from '../types';
 import { ImageUploader } from '../components/common/ImageUploader';
 import { CornerBracket } from '../components/common/Ornament';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import { getCachedBannersSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 
+function sortBannersList(items: BannerItem[]): BannerItem[] {
+  return [...items].sort((a, b) => (a.order || 0) - (b.order || 0));
+}
+
+function isOversizedBanner(item: BannerItem): boolean {
+  return Boolean(item.imageUrl?.startsWith('data:image/') && item.imageUrl.length > 380_000);
+}
+
 export const AdminBanners: React.FC = () => {
-  const [banners, setBanners] = useState<BannerItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedBannersSync();
+  const [banners, setBanners] = useState<BannerItem[]>(() =>
+    initialCached ? sortBannersList(initialCached) : []
+  );
+  const [loading, setLoading] = useState(!initialCached);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<BannerItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [optimizingImages, setOptimizingImages] = useState(false);
 
   // ฟิลด์ข้อมูลฟอร์ม 2 ภาษา
   const [editLang, setEditLang] = useState<AdminLangMode>('th');
@@ -34,25 +49,48 @@ export const AdminBanners: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successModalTitle, setSuccessModalTitle] = useState('');
 
-  const fetchBanners = async () => {
-    setLoading(true);
+  const fetchBanners = async (showSpinnerIfEmpty = true) => {
+    setLoadError(null);
+    let hasShownData = banners.length > 0;
+
+    if (!hasShownData) {
+      try {
+        const cachedSnap = await getDocsFromCache(collection(db, 'banners'));
+        if (!cachedSnap.empty) {
+          const cachedList: BannerItem[] = [];
+          cachedSnap.forEach((d) => cachedList.push({ id: d.id, ...d.data() } as BannerItem));
+          setBanners(sortBannersList(cachedList));
+          setLoading(false);
+          hasShownData = true;
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    if (!hasShownData && showSpinnerIfEmpty) {
+      setLoading(true);
+    }
+
     try {
       const snap = await getDocs(collection(db, 'banners'));
       const list: BannerItem[] = [];
       snap.forEach((d) => {
         list.push({ id: d.id, ...d.data() } as BannerItem);
       });
-      list.sort((a, b) => (a.order || 0) - (b.order || 0));
-      setBanners(list);
+      setBanners(sortBannersList(list));
     } catch (err) {
       console.warn("Could not fetch banners:", err);
+      if (!hasShownData) {
+        setLoadError('ไม่สามารถโหลดข้อมูลแบนเนอร์ได้ กรุณาลองใหม่อีกครั้ง');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchBanners();
+    void fetchBanners(true);
   }, []);
 
   const handleOpenCreate = () => {
@@ -98,25 +136,30 @@ export const AdminBanners: React.FC = () => {
       return;
     }
 
+    const bannerDoc: BannerItem = {
+      title: title.trim(),
+      titleEn: titleEn.trim(),
+      subtitle: subtitle.trim(),
+      subtitleEn: subtitleEn.trim(),
+      imageUrl: imageUrl.trim(),
+      linkUrl: linkUrl.trim(),
+      order: Number(order) || 1,
+      active,
+      createdAt: editingItem?.createdAt || new Date().toISOString()
+    };
+
+    if (estimateDocumentUtf8Bytes(bannerDoc) > 950_000) {
+      setErrorMsg("ขนาดข้อมูลรูปภาพใหญ่เกินกว่าที่ฐานข้อมูลรองรับ กรุณาเลือกรูปที่ขนาดเล็กลงหรือระบุเป็นลิงก์รูปภาพ");
+      return;
+    }
+
     setSaving(true);
     try {
       const id = editingItem?.id || doc(collection(db, 'banners')).id;
-      const bannerDoc: BannerItem = {
-        title: title.trim(),
-        titleEn: titleEn.trim(),
-        subtitle: subtitle.trim(),
-        subtitleEn: subtitleEn.trim(),
-        imageUrl: imageUrl.trim(),
-        linkUrl: linkUrl.trim(),
-        order: Number(order) || 1,
-        active,
-        createdAt: editingItem?.createdAt || new Date().toISOString()
-      };
-
       await setDoc(doc(db, 'banners', id), bannerDoc);
       invalidatePublicDataCache('banners');
       setIsModalOpen(false);
-      await fetchBanners();
+      await fetchBanners(false);
       setSuccessModalTitle(editingItem ? 'บันทึกการแก้ไขแบนเนอร์เรียบร้อยแล้ว' : 'เพิ่มแบนเนอร์ใหม่เรียบร้อยแล้ว');
     } catch (err) {
       console.error("Save banner error:", err);
@@ -126,31 +169,64 @@ export const AdminBanners: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id?: string) => {
-    if (!id) return;
-    if (!window.confirm("คุณแน่ใจว่าต้องการลบแบนเนอร์นี้?")) return;
-
+  const performDelete = async (id: string) => {
+    setSaving(true);
     try {
       await deleteDoc(doc(db, 'banners', id));
       invalidatePublicDataCache('banners');
-      await fetchBanners();
+      setDeleteTarget(null);
+      await fetchBanners(false);
       setSuccessModalTitle('ลบแบนเนอร์เรียบร้อยแล้ว');
     } catch (err) {
       console.error("Delete error:", err);
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleToggleActive = async (item: BannerItem) => {
     if (!item.id) return;
     try {
-      await setDoc(doc(db, 'banners', item.id), {
-        ...item,
+      await updateDoc(doc(db, 'banners', item.id), {
         active: !item.active
       });
       invalidatePublicDataCache('banners');
-      await fetchBanners();
+      await fetchBanners(false);
     } catch (err) {
       console.error("Toggle error:", err);
+    }
+  };
+
+  const oversizedBanners = banners.filter((b) => b.id && isOversizedBanner(b));
+
+  const handleOptimizeOversizedBanners = async () => {
+    if (optimizingImages || oversizedBanners.length === 0) return;
+    setOptimizingImages(true);
+    let updatedCount = 0;
+
+    try {
+      for (const banner of oversizedBanners) {
+        if (!banner.id || !banner.imageUrl?.startsWith('data:image/')) continue;
+        const compressed = await recompressDataUrl(banner.imageUrl, {
+          maxDimension: 1440,
+          maxSizeMB: 0.25,
+          alt: banner.title || '',
+        });
+        await updateDoc(doc(db, 'banners', banner.id), {
+          imageUrl: compressed.url,
+        });
+        updatedCount += 1;
+      }
+      invalidatePublicDataCache('banners');
+      await fetchBanners(false);
+      if (updatedCount > 0) {
+        setSuccessModalTitle(`บีบอัดรูปแบนเนอร์ ${updatedCount} รายการเรียบร้อยแล้ว`);
+      }
+    } catch (err) {
+      console.error('Optimize banners failed:', err);
+      setLoadError('บีบอัดรูปแบนเนอร์บางรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setOptimizingImages(false);
     }
   };
 
@@ -175,8 +251,38 @@ export const AdminBanners: React.FC = () => {
         </div>
       </div>
 
+      {oversizedBanners.length > 0 && (
+        <div className="p-3.5 bg-warning-bg border border-warning/35 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="text-heading">
+            <span className="font-semibold">พบรูปแบนเนอร์ขนาดใหญ่ {oversizedBanners.length} รายการ</span>
+            <span className="text-text-muted ml-1">
+              (กดปุ่มเพื่อย่อขนาดภาพให้หน้าแรกโหลดเร็วขึ้นทันที)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleOptimizeOversizedBanners()}
+            disabled={optimizingImages}
+            className="px-4 py-1.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+          >
+            {optimizingImages ? 'กำลังบีบอัดรูปภาพ...' : 'บีบอัดรูปแบนเนอร์ให้โหลดไวขึ้น'}
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="py-16 text-center text-xs text-gold-text">กำลังโหลดข้อมูลแบนเนอร์...</div>
+      ) : loadError && banners.length === 0 ? (
+        <div className="py-12 text-center space-y-3 text-xs">
+          <p className="text-error font-medium">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void fetchBanners(true)}
+            className="px-4 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            ลองโหลดใหม่
+          </button>
+        </div>
       ) : banners.length === 0 ? (
         <div className="p-12 text-center border-2 border-dashed border-gold-border/30 bg-surface-elevated rounded-sm space-y-4">
           <p className="font-serif text-lg text-heading">ยังไม่มีแบนเนอร์ในระบบ</p>
@@ -204,6 +310,8 @@ export const AdminBanners: React.FC = () => {
                   <img
                     src={item.imageUrl}
                     alt={item.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute top-2 left-2 flex flex-wrap gap-1.5">
@@ -265,7 +373,7 @@ export const AdminBanners: React.FC = () => {
                     แก้ไข
                   </button>
                   <button
-                    onClick={() => handleDelete(item.id)}
+                    onClick={() => item.id && setDeleteTarget({ id: item.id, title: item.title || 'แบนเนอร์นี้' })}
                     className="px-3 py-1 bg-error-bg hover:bg-error/15 text-error rounded text-xs transition-colors"
                   >
                     ลบ
@@ -372,7 +480,8 @@ export const AdminBanners: React.FC = () => {
                   onChange={(asset: ImageAsset) => setImageUrl(asset.url)}
                   aspectRatioLabel="สัดส่วนแนวกว้าง 21:9 หรือ 16:9"
                   folder="banners"
-                  maxDimension={1920}
+                  maxDimension={1440}
+                  maxSizeMB={0.25}
                 />
               </div>
 
@@ -432,6 +541,37 @@ export const AdminBanners: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[60] bg-overlay-backdrop backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface border border-gold-border/50 rounded-sm max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <h3 className="font-serif text-lg font-semibold text-heading">ยืนยันการลบแบนเนอร์</h3>
+            <p className="text-xs text-text-muted leading-relaxed">
+              คุณแน่ใจว่าต้องการลบ{' '}
+              <span className="font-semibold text-heading">{deleteTarget.title}</span>{' '}
+              หรือไม่? การลบไม่สามารถกู้คืนได้
+            </p>
+            <div className="flex justify-end gap-3 pt-3 border-t border-gold-border/20">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={saving}
+                className="px-4 py-2 border border-gold-border/30 bg-surface-elevated text-xs text-text rounded-sm hover:bg-bg-alt transition-colors"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void performDelete(deleteTarget.id)}
+                className="px-5 py-2 bg-error text-brand-contrast text-xs font-medium rounded-sm hover:opacity-90 disabled:opacity-60 transition-opacity"
+              >
+                {saving ? 'กำลังลบ...' : 'ยืนยัน'}
+              </button>
+            </div>
           </div>
         </div>
       )}

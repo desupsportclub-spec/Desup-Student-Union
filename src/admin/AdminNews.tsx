@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, getDocsFromCache, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { NewsItem, NewsCategory, RegulationSubType, ImageAsset, SocialMediaLink } from '../types';
 import { formatThaiDate, slugifyThai } from '../lib/format';
@@ -22,7 +22,8 @@ import {
 } from '../components/news/SocialMediaEmbed';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
 import { PinIcon } from '../components/common/Ornament';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import { getCachedNewsSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
 import { hasAnyEnTranslation, hasRichContent, normalizeRichHtml } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 import { useEditor, EditorContent } from '@tiptap/react';
@@ -45,16 +46,33 @@ interface YouTubePreviewState {
   loading: boolean;
 }
 
+function sortNewsList(items: NewsItem[]): NewsItem[] {
+  return [...items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+function isOversizedNewsCover(item: NewsItem): boolean {
+  const url = item.coverImage?.url || item.coverUrl || '';
+  const hasDupDataUrl = Boolean(item.coverUrl && item.coverUrl.startsWith('data:'));
+  return hasDupDataUrl || (url.startsWith('data:image/') && url.length > 320_000);
+}
+
 export const AdminNews: React.FC = () => {
-  const [news, setNews] = useState<NewsItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedNewsSync();
+  const [news, setNews] = useState<NewsItem[]>(() =>
+    initialCached ? sortNewsList(initialCached) : []
+  );
+  const [loading, setLoading] = useState(!initialCached);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editingItem, setEditingItem] = useState<NewsItem | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [togglingPinId, setTogglingPinId] = useState<string | null>(null);
   const [pinNotice, setPinNotice] = useState<string>('');
   const [search, setSearch] = useState('');
   const [successModalTitle, setSuccessModalTitle] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [optimizingImages, setOptimizingImages] = useState(false);
 
   // ฟิลด์ฟอร์ม (ภาษาไทยหลัก + ภาษาอังกฤษไม่บังคับ)
   const [editLang, setEditLang] = useState<AdminLangMode>('th');
@@ -83,25 +101,48 @@ export const AdminNews: React.FC = () => {
     content: '',
   });
 
-  const fetchNews = async () => {
-    setLoading(true);
+  const fetchNews = async (showSpinnerIfEmpty = true) => {
+    setLoadError(null);
+    let hasShownData = news.length > 0;
+
+    if (!hasShownData) {
+      try {
+        const cachedSnap = await getDocsFromCache(collection(db, 'news'));
+        if (!cachedSnap.empty) {
+          const cachedList: NewsItem[] = [];
+          cachedSnap.forEach((d) => cachedList.push({ id: d.id, ...d.data() } as NewsItem));
+          setNews(sortNewsList(cachedList));
+          setLoading(false);
+          hasShownData = true;
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    if (!hasShownData && showSpinnerIfEmpty) {
+      setLoading(true);
+    }
+
     try {
       const snap = await getDocs(collection(db, 'news'));
       const list: NewsItem[] = [];
       snap.forEach((d) => {
         list.push({ id: d.id, ...d.data() } as NewsItem);
       });
-      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      setNews(list);
+      setNews(sortNewsList(list));
     } catch (err) {
       console.warn("Could not fetch news:", err);
+      if (!hasShownData) {
+        setLoadError('ไม่สามารถโหลดข่าวสารได้ กรุณาลองใหม่อีกครั้ง');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchNews();
+    void fetchNews(true);
   }, []);
 
   // Automatically pull YouTube thumbnail & metadata whenever videoUrl (or added YouTube social link) is provided
@@ -175,6 +216,7 @@ export const AdminNews: React.FC = () => {
   const handleOpenCreate = () => {
     setEditingItem(null);
     setEditLang('th');
+    setFormError(null);
     setTitle('');
     setTitleEn('');
     setCategory('pr');
@@ -197,6 +239,7 @@ export const AdminNews: React.FC = () => {
   const handleOpenEdit = (item: NewsItem) => {
     setEditingItem(item);
     setEditLang('th');
+    setFormError(null);
     setTitle(item.title);
     setTitleEn(item.titleEn || '');
     setCategory(item.category === 'order' ? 'regulation' : item.category);
@@ -270,7 +313,11 @@ export const AdminNews: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    setFormError(null);
+    if (!title.trim()) {
+      setFormError('กรุณาระบุหัวข้อข่าวสาร');
+      return;
+    }
 
     const cleanPrimaryVideo = videoUrl.trim();
     const primaryYtId = extractYouTubeVideoId(cleanPrimaryVideo);
@@ -307,55 +354,111 @@ export const AdminNews: React.FC = () => {
       }
     }
 
-    setSaving(true);
     const contentHTML = editor ? editor.getHTML() : '';
     const contentEnHTML = normalizeRichHtml(editorEn ? editorEn.getHTML() : '');
     const now = new Date().toISOString();
 
+    const newsDoc: NewsItem = {
+      title: title.trim(),
+      titleEn: titleEn.trim(),
+      slug: slugifyThai(title.trim()),
+      category,
+      ...(category === 'regulation' ? { regulationType } : {}),
+      excerpt: excerpt.trim(),
+      excerptEn: excerptEn.trim(),
+      content: contentHTML,
+      contentEn: contentEnHTML,
+      coverImage: finalCoverImage,
+      coverUrl: finalCoverImage.url?.startsWith('http') ? finalCoverImage.url : '',
+      videoUrl: cleanPrimaryVideo,
+      socialLinks: finalSocialLinks,
+      published,
+      pinned,
+      views: editingItem?.views || 0,
+      createdAt: editingItem?.createdAt || now,
+      updatedAt: now
+    };
+
+    if (estimateDocumentUtf8Bytes(newsDoc) > 950_000) {
+      setFormError('ขนาดข่าวรวมภาพปกใหญ่เกินกว่าที่ฐานข้อมูลรองรับ กรุณาเลือกรูปปกที่ขนาดเล็กลง');
+      return;
+    }
+
+    setSaving(true);
     try {
       const id = editingItem?.id || doc(collection(db, 'news')).id;
-      const newsDoc: NewsItem = {
-        title: title.trim(),
-        titleEn: titleEn.trim(),
-        slug: slugifyThai(title.trim()),
-        category,
-        ...(category === 'regulation' ? { regulationType } : {}),
-        excerpt: excerpt.trim(),
-        excerptEn: excerptEn.trim(),
-        content: contentHTML,
-        contentEn: contentEnHTML,
-        coverImage: finalCoverImage,
-        videoUrl: cleanPrimaryVideo,
-        socialLinks: finalSocialLinks,
-        published,
-        pinned,
-        views: editingItem?.views || 0,
-        createdAt: editingItem?.createdAt || now,
-        updatedAt: now
-      };
-
       await setDoc(doc(db, 'news', id), newsDoc);
       invalidatePublicDataCache('news');
       setIsModalOpen(false);
-      await fetchNews();
+      await fetchNews(false);
       setSuccessModalTitle(editingItem ? 'บันทึกการแก้ไขข่าวสารเรียบร้อยแล้ว' : 'เผยแพร่ข่าวสารใหม่เรียบร้อยแล้ว');
     } catch (err) {
       console.error("Save news failed:", err);
+      setFormError('ไม่สามารถบันทึกข้อมูลข่าวได้ กรุณาตรวจสอบอินเทอร์เน็ตหรือสิทธิ์ผู้ดูแลแล้วลองใหม่');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDelete = async (id: string, itemTitle: string) => {
-    if (!window.confirm(`คุณแน่ใจว่าต้องการลบข่าว "${itemTitle}" หรือไม่?`)) return;
-
+  const performDelete = async (id: string) => {
+    setSaving(true);
     try {
       await deleteDoc(doc(db, 'news', id));
       invalidatePublicDataCache('news');
-      await fetchNews();
+      setDeleteTarget(null);
+      await fetchNews(false);
       setSuccessModalTitle('ลบข่าวสารเรียบร้อยแล้ว');
     } catch (err) {
       console.error("Delete news failed:", err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const oversizedNews = news.filter((n) => n.id && isOversizedNewsCover(n));
+
+  const handleOptimizeOversizedNews = async () => {
+    if (optimizingImages || oversizedNews.length === 0) return;
+    setOptimizingImages(true);
+    let updatedCount = 0;
+    const now = new Date().toISOString();
+
+    try {
+      for (const item of oversizedNews) {
+        if (!item.id) continue;
+        const srcUrl = item.coverImage?.url || item.coverUrl || '';
+        if (!srcUrl) continue;
+
+        let nextAsset: ImageAsset = {
+          url: srcUrl,
+          alt: item.coverImage?.alt || item.title,
+        };
+        if (srcUrl.startsWith('data:image/')) {
+          nextAsset = await recompressDataUrl(srcUrl, {
+            maxDimension: 1200,
+            maxSizeMB: 0.2,
+            alt: item.coverImage?.alt || item.title,
+          });
+        }
+
+        await updateDoc(doc(db, 'news', item.id), {
+          coverImage: nextAsset,
+          coverUrl: nextAsset.url.startsWith('http') ? nextAsset.url : '',
+          updatedAt: now,
+        });
+        updatedCount += 1;
+      }
+
+      invalidatePublicDataCache('news');
+      await fetchNews(false);
+      if (updatedCount > 0) {
+        setSuccessModalTitle(`บีบอัดภาพปกข่าว ${updatedCount} รายการเรียบร้อยแล้ว`);
+      }
+    } catch (err) {
+      console.error('Optimize news covers failed:', err);
+      setLoadError('บีบอัดภาพปกข่าวบางรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setOptimizingImages(false);
     }
   };
 
@@ -419,10 +522,40 @@ export const AdminNews: React.FC = () => {
         />
       </div>
 
+      {oversizedNews.length > 0 && (
+        <div className="p-3.5 bg-warning-bg border border-warning/35 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="text-heading">
+            <span className="font-semibold">พบภาพปกข่าวขนาดใหญ่ {oversizedNews.length} รายการ</span>
+            <span className="text-text-muted ml-1">
+              (กดปุ่มเพื่อบีบอัดภาพปกให้หน้าแรกและหน้าข่าวโหลดเร็วขึ้นทันที)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleOptimizeOversizedNews()}
+            disabled={optimizingImages}
+            className="px-4 py-1.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+          >
+            {optimizingImages ? 'กำลังบีบอัดภาพปก...' : 'บีบอัดภาพปกให้โหลดไวขึ้น'}
+          </button>
+        </div>
+      )}
+
       {/* Table */}
       <div className="bg-surface-elevated border border-gold-border/20 rounded-sm shadow-editorial-sm overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-xs text-text-muted">กำลังโหลดข่าวสาร...</div>
+        ) : loadError && news.length === 0 ? (
+          <div className="p-8 text-center space-y-3 text-xs">
+            <p className="text-error font-medium">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void fetchNews(true)}
+              className="px-4 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              ลองโหลดใหม่
+            </button>
+          </div>
         ) : filteredNews.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -452,6 +585,8 @@ export const AdminNews: React.FC = () => {
                             <img
                               src={thumb}
                               alt=""
+                              loading="lazy"
+                              decoding="async"
                               className="w-11 h-7 object-cover rounded-sm border border-gold-border/20 shrink-0"
                             />
                           )}
@@ -521,7 +656,7 @@ export const AdminNews: React.FC = () => {
                           แก้ไข
                         </button>
                         <button
-                          onClick={() => handleDelete(item.id!, item.title)}
+                          onClick={() => item.id && setDeleteTarget({ id: item.id, title: item.title })}
                           className="text-error hover:underline"
                         >
                           ลบ
@@ -557,6 +692,12 @@ export const AdminNews: React.FC = () => {
             </div>
 
             <form onSubmit={handleSave} className="space-y-5">
+              {formError && (
+                <div className="p-3 bg-error-bg border-l-2 border-error text-xs text-error">
+                  {formError}
+                </div>
+              )}
+
               {/* แถบสลับภาษาเนื้อหาข่าว */}
               <AdminLangTabs
                 value={editLang}
@@ -937,6 +1078,37 @@ export const AdminNews: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[60] bg-overlay-backdrop backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface border border-gold-border/50 rounded-sm max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <h3 className="font-serif text-lg font-semibold text-heading">ยืนยันการลบข่าวสาร</h3>
+            <p className="text-xs text-text-muted leading-relaxed">
+              คุณแน่ใจว่าต้องการลบข่าว{' '}
+              <span className="font-semibold text-heading">{deleteTarget.title}</span>{' '}
+              หรือไม่? การลบไม่สามารถกู้คืนได้
+            </p>
+            <div className="flex justify-end gap-3 pt-3 border-t border-gold-border/20">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={saving}
+                className="px-4 py-2 border border-gold-border/30 bg-surface-elevated text-xs text-text rounded-sm hover:bg-bg-alt transition-colors"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void performDelete(deleteTarget.id)}
+                className="px-5 py-2 bg-error text-brand-contrast text-xs font-medium rounded-sm hover:opacity-90 disabled:opacity-60 transition-opacity"
+              >
+                {saving ? 'กำลังลบ...' : 'ยืนยัน'}
+              </button>
+            </div>
           </div>
         </div>
       )}

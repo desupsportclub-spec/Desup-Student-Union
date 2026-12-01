@@ -10,6 +10,7 @@ import { BannerItem } from '../../types';
 import { LocLink } from '../common/LocLink';
 import { useLanguage } from '../../context/LanguageContext';
 import { pickL10n } from '../../lib/l10n';
+import { buildOptimizedUrl } from '../common/OptimizedImage';
 
 interface HeroBannerSliderProps {
   banners: BannerItem[];
@@ -77,7 +78,7 @@ export const HeroBannerSlider: React.FC<HeroBannerSliderProps> = ({ banners }) =
               const BannerContent = (
                 <div className="relative w-full aspect-[16/9] sm:aspect-[16/8] lg:aspect-[21/9] sm:min-h-[380px] lg:min-h-[540px] max-h-[680px] overflow-hidden bg-anchor-bg flex items-center justify-center">
                   <img
-                    src={banner.imageUrl}
+                    src={buildOptimizedUrl(banner.imageUrl, 1600)}
                     alt={titleText || t('banner.defaultAlt')}
                     loading={index === 0 ? 'eager' : 'lazy'}
                     decoding="async"

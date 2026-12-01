@@ -849,5 +849,14 @@
       "copiedRefCode": "Copied ✓",
       "backToDirectory": "Back to Alumni Directory"
     }
+  },
+  "routeError": {
+    "eyebrow": "PAGE RECOVERY",
+    "chunkTitle": "Page update detected or connection interrupted",
+    "chunkDesc": "A required page module could not be loaded—often because the site was updated while your tab was open or the network briefly dropped. Please reload this page.",
+    "genericTitle": "Unable to display this page right now",
+    "genericDesc": "An unexpected error occurred while loading this page. Try reloading or returning to the homepage.",
+    "reloadBtn": "Reload Page",
+    "homeBtn": "Back to Home"
   }
 }

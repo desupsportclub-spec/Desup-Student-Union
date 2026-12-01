@@ -70,10 +70,12 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
     setErrorMsg(null);
     setIsUploading(true);
-    setUploadProgress(20);
+    setUploadProgress(25);
 
     try {
-      setUploadProgress(50);
+      // Allow UI paint before synchronous/async image decode
+      await new Promise((r) => setTimeout(r, 16));
+      setUploadProgress(55);
       const asset = await uploadImage(file, {
         folder,
         maxDimension,
@@ -87,6 +89,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       setErrorMsg(msg);
     } finally {
       setIsUploading(false);
+      setUploadProgress(0);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -111,6 +114,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   };
 
   const handleRemove = () => {
+    setErrorMsg(null);
     onChange({ url: '', alt: '' });
   };
 
@@ -120,7 +124,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/*"
         className="hidden"
         onChange={handleFileSelect}
         disabled={isUploading}
@@ -150,22 +154,37 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
       {/* Preview if exists */}
       {currentUrl ? (
-        <div className="relative group border border-gold-border/30 overflow-hidden bg-bg-alt max-h-64 flex items-center justify-center">
-          <img
-            src={currentUrl}
-            alt={altText || lbl.previewAlt}
-            className="max-h-64 w-auto object-contain"
-          />
-          <div className="absolute inset-0 bg-anchor-bg/80 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2 p-3 text-anchor-text text-xs">
-            {!hideAltText && (
-              <p className="line-clamp-1 text-center font-medium">{altText || lbl.noAlt}</p>
+        <div className="space-y-2">
+          <div className="relative group border border-gold-border/30 overflow-hidden bg-bg-alt max-h-64 flex items-center justify-center">
+            <img
+              src={currentUrl}
+              alt={altText || lbl.previewAlt}
+              className="max-h-64 w-auto object-contain"
+            />
+            {isUploading && (
+              <div className="absolute inset-0 bg-anchor-bg/85 flex flex-col items-center justify-center gap-2 p-4 text-anchor-text text-xs">
+                <p className="font-medium">{lbl.uploading}</p>
+                <div className="w-full max-w-[180px] bg-bg-alt/40 h-1.5 overflow-hidden rounded-full">
+                  <div
+                    className="bg-gold h-full transition-all duration-300"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
             )}
-            <div className="flex items-center gap-2">
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            {!hideAltText ? (
+              <p className="line-clamp-1 text-text-muted text-[11px]">{altText || lbl.noAlt}</p>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => !isUploading && fileInputRef.current?.click()}
                 disabled={isUploading}
-                className="px-3 py-1 bg-brand text-brand-contrast text-xs hover:bg-brand-hover transition-colors cursor-pointer"
+                className="px-3 py-1.5 bg-brand text-brand-contrast text-xs hover:bg-brand-hover disabled:opacity-50 rounded-sm transition-colors cursor-pointer"
               >
                 {lbl.changePhoto}
               </button>
@@ -173,7 +192,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
                 type="button"
                 onClick={handleRemove}
                 disabled={isUploading}
-                className="px-3 py-1 bg-error text-brand-contrast text-xs hover:opacity-90 transition-opacity cursor-pointer"
+                className="px-3 py-1.5 bg-error text-brand-contrast text-xs hover:opacity-90 disabled:opacity-50 rounded-sm transition-opacity cursor-pointer"
               >
                 {lbl.removePhoto}
               </button>

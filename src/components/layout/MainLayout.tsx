@@ -71,16 +71,26 @@ export const MainLayout: React.FC = () => {
     };
   }, []);
 
-  // Prefetch News & common public route chunks on idle so navigation on mobile/iPad feels instant
+  // Prefetch News & common public route chunks on idle without competing with /alumni or data-saver mode
   useEffect(() => {
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+
+    const cleanPath = location.pathname.replace(/^\/en(\/|$)/, '/') || '/';
+    const shouldPrefetchNewsData = cleanPath === '/' || cleanPath.startsWith('/news');
+
     const prefetchAll = () => {
-      prefetchNews();
-      void import('../../pages/News');
-      void import('../../pages/NewsDetail');
-      void import('../../pages/Calendar');
-      void import('../../pages/Downloads');
-      void import('../../pages/TrackComplaint');
-      void import('../../pages/Complaint');
+      if (shouldPrefetchNewsData) {
+        prefetchNews();
+      }
+      if (!import.meta.env.DEV) {
+        void import('../../pages/News').catch(() => {});
+        void import('../../pages/NewsDetail').catch(() => {});
+        void import('../../pages/Calendar').catch(() => {});
+        void import('../../pages/Downloads').catch(() => {});
+        void import('../../pages/TrackComplaint').catch(() => {});
+        void import('../../pages/Complaint').catch(() => {});
+      }
     };
 
     const win = window as Window & {
@@ -95,7 +105,7 @@ export const MainLayout: React.FC = () => {
 
     const timer = setTimeout(prefetchAll, 800);
     return () => clearTimeout(timer);
-  }, []);
+  }, [location.pathname]);
 
   // Increment total site visits once per session
   useEffect(() => {

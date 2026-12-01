@@ -4,26 +4,43 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { collection, getDocs, doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, getDocsFromCache, doc, setDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { PersonItem, PersonRole, AdvisorGroup, ImageAsset } from '../types';
 import { ImageUploader } from '../components/common/ImageUploader';
 import { useSiteSettings } from '../context/SiteSettingsContext';
 import { ADVISOR_GROUPS, getAdvisorGroupLabel, resolveAdvisorGroup } from '../config/site';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import { getCachedPeopleSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 
+function sortPeopleList(items: PersonItem[]): PersonItem[] {
+  return [...items].sort((a, b) => (a.order || 999) - (b.order || 999));
+}
+
+function isOversizedPersonPhoto(item: PersonItem): boolean {
+  const url = item.photo?.url || item.photoUrl || '';
+  const hasDupDataUrl = Boolean(item.photoUrl && item.photoUrl.startsWith('data:'));
+  const isTooLargeDataUrl = url.startsWith('data:image/') && url.length > 220_000;
+  return hasDupDataUrl || isTooLargeDataUrl;
+}
+
 export const AdminPeople: React.FC = () => {
   const { academicYearTH } = useSiteSettings();
-  const [people, setPeople] = useState<PersonItem[]>([]);
+  const initialCached = getCachedPeopleSync();
+  const [people, setPeople] = useState<PersonItem[]>(() =>
+    initialCached ? sortPeopleList(initialCached) : []
+  );
   const [selectedRole, setSelectedRole] = useState<PersonRole>('board');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCached);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<PersonItem | null>(null);
   const [successModalTitle, setSuccessModalTitle] = useState('');
   const [reordering, setReordering] = useState(false);
+  const [optimizingImages, setOptimizingImages] = useState(false);
   const [orderDrafts, setOrderDrafts] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
 
@@ -39,31 +56,56 @@ export const AdminPeople: React.FC = () => {
   const [order, setOrder] = useState(1);
   const [photo, setPhoto] = useState<ImageAsset>({ url: '', alt: '' });
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const fetchPeople = async () => {
-    setLoading(true);
+  const fetchPeople = async (showSpinnerIfEmpty = true) => {
+    setLoadError(null);
+    let hasShownData = people.length > 0;
+
+    if (!hasShownData) {
+      try {
+        const cachedSnap = await getDocsFromCache(collection(db, 'people'));
+        if (!cachedSnap.empty) {
+          const cachedList: PersonItem[] = [];
+          cachedSnap.forEach((d) => cachedList.push({ id: d.id, ...d.data() } as PersonItem));
+          setPeople(sortPeopleList(cachedList));
+          setLoading(false);
+          hasShownData = true;
+        }
+      } catch {
+        // Cache miss expected on first load
+      }
+    }
+
+    if (!hasShownData && showSpinnerIfEmpty) {
+      setLoading(true);
+    }
+
     try {
       const snap = await getDocs(collection(db, 'people'));
       const list: PersonItem[] = [];
       snap.forEach((d) => {
         list.push({ id: d.id, ...d.data() } as PersonItem);
       });
-      list.sort((a, b) => (a.order || 999) - (b.order || 999));
-      setPeople(list);
+      setPeople(sortPeopleList(list));
     } catch (err) {
       console.warn("Could not fetch people:", err);
+      if (!hasShownData) {
+        setLoadError('ไม่สามารถโหลดข้อมูลบุคลากรได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchPeople();
+    void fetchPeople(true);
   }, []);
 
   const handleOpenCreate = () => {
     setEditingItem(null);
     setEditLang('th');
+    setFormError(null);
     setName('');
     setNameEn('');
     setRole(selectedRole);
@@ -79,6 +121,7 @@ export const AdminPeople: React.FC = () => {
   const handleOpenEdit = (item: PersonItem) => {
     setEditingItem(item);
     setEditLang('th');
+    setFormError(null);
     setName(item.name);
     setNameEn(item.nameEn || '');
     setRole(item.role);
@@ -93,34 +136,43 @@ export const AdminPeople: React.FC = () => {
 
   const performSave = async () => {
     if (!name.trim() || !position.trim()) return;
+    setFormError(null);
+
+    const normalizedPhoto: ImageAsset = {
+      url: photo.url,
+      alt: name.trim(),
+      ...(photo.width ? { width: photo.width } : {}),
+      ...(photo.height ? { height: photo.height } : {}),
+    };
+    const now = new Date().toISOString();
+    const personDoc: PersonItem = {
+      name: name.trim(),
+      nameEn: nameEn.trim(),
+      role,
+      ...(role === 'advisor' ? { advisorGroup } : {}),
+      position: position.trim(),
+      positionEn: positionEn.trim(),
+      grade: '',
+      gradeEn: '',
+      yearTH: yearTH.trim() || academicYearTH,
+      quote: '',
+      quoteEn: '',
+      order: Number(order) || 1,
+      photo: normalizedPhoto,
+      // Only mirror external HTTP URLs so base64 payloads are never stored twice in Firestore
+      photoUrl: normalizedPhoto.url.startsWith('http') ? normalizedPhoto.url : '',
+      createdAt: editingItem?.createdAt || now,
+      updatedAt: now
+    };
+
+    if (estimateDocumentUtf8Bytes(personDoc) > 950_000) {
+      setFormError('ขนาดรูปภาพใหญ่เกินกว่าที่ฐานข้อมูลรองรับ กรุณาเลือกรูปใหม่ที่มีขนาดเล็กลง');
+      return;
+    }
 
     setSaving(true);
     try {
       const id = editingItem?.id || doc(collection(db, 'people')).id;
-      const now = new Date().toISOString();
-      const normalizedPhoto: ImageAsset = {
-        url: photo.url,
-        alt: name.trim(),
-      };
-      const personDoc: PersonItem = {
-        name: name.trim(),
-        nameEn: nameEn.trim(),
-        role,
-        ...(role === 'advisor' ? { advisorGroup } : {}),
-        position: position.trim(),
-        positionEn: positionEn.trim(),
-        grade: '',
-        gradeEn: '',
-        yearTH: yearTH.trim() || academicYearTH,
-        quote: '',
-        quoteEn: '',
-        order: Number(order) || 1,
-        photo: normalizedPhoto,
-        photoUrl: photo.url,
-        createdAt: editingItem?.createdAt || now,
-        updatedAt: now
-      };
-
       await setDoc(doc(db, 'people', id), personDoc);
 
       // จัดเรียงลำดับในหมวดหมู่เดียวกันใหม่ให้ต่อเนื่องไม่ซ้ำกันเมื่อกำหนดลำดับจากหน้าต่างเพิ่ม/แก้ไข
@@ -149,10 +201,16 @@ export const AdminPeople: React.FC = () => {
 
       invalidatePublicDataCache('people');
       setIsModalOpen(false);
-      await fetchPeople();
+      await fetchPeople(false);
       setSuccessModalTitle(editingItem ? 'อัปเดตข้อมูลบุคลากรเรียบร้อยแล้ว' : 'เพิ่มข้อมูลบุคลากรเรียบร้อยแล้ว');
     } catch (err) {
       console.error("Save person failed:", err);
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (rawMsg.toLowerCase().includes('exceeds the maximum allowed size') || rawMsg.toLowerCase().includes('resource-exhausted')) {
+        setFormError('ข้อมูลมีขนาดใหญ่เกิน 1MB กรุณาอัปโหลดรูปใหม่อีกครั้งเพื่อให้ระบบบีบอัดให้เล็กลง');
+      } else {
+        setFormError('ไม่สามารถบันทึกข้อมูลได้ กรุณาตรวจสอบอินเทอร์เน็ตหรือสิทธิ์ผู้ดูแลแล้วลองใหม่');
+      }
     } finally {
       setSaving(false);
     }
@@ -170,12 +228,59 @@ export const AdminPeople: React.FC = () => {
       await deleteDoc(doc(db, 'people', id));
       invalidatePublicDataCache('people');
       setDeleteTarget(null);
-      await fetchPeople();
+      await fetchPeople(false);
       setSuccessModalTitle('ลบข้อมูลบุคลากรเรียบร้อยแล้ว');
     } catch (err) {
       console.error("Delete person failed:", err);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const oversizedPeople = people.filter((p) => p.id && isOversizedPersonPhoto(p));
+
+  const handleOptimizeOversizedPeople = async () => {
+    if (optimizingImages || oversizedPeople.length === 0) return;
+    setOptimizingImages(true);
+    let updatedCount = 0;
+    const now = new Date().toISOString();
+
+    try {
+      for (const person of oversizedPeople) {
+        if (!person.id) continue;
+        const srcUrl = person.photo?.url || person.photoUrl || '';
+        if (!srcUrl) continue;
+
+        let nextAsset: ImageAsset = {
+          url: srcUrl,
+          alt: person.name,
+        };
+        if (srcUrl.startsWith('data:image/')) {
+          nextAsset = await recompressDataUrl(srcUrl, {
+            maxDimension: 600,
+            maxSizeMB: 0.14,
+            alt: person.name,
+          });
+        }
+
+        await updateDoc(doc(db, 'people', person.id), {
+          photo: nextAsset,
+          photoUrl: nextAsset.url.startsWith('http') ? nextAsset.url : '',
+          updatedAt: now,
+        });
+        updatedCount += 1;
+      }
+
+      invalidatePublicDataCache('people');
+      await fetchPeople(false);
+      if (updatedCount > 0) {
+        setSuccessModalTitle(`บีบอัดรูปภาพบุคลากร ${updatedCount} รายการเรียบร้อยแล้ว`);
+      }
+    } catch (err) {
+      console.error('Optimize people photos failed:', err);
+      setLoadError('บีบอัดรูปภาพบางรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setOptimizingImages(false);
     }
   };
 
@@ -343,10 +448,41 @@ export const AdminPeople: React.FC = () => {
         ))}
       </div>
 
+      {/* Contextual optimizer notice when legacy oversized/duplicated base64 photos exist */}
+      {oversizedPeople.length > 0 && (
+        <div className="p-3.5 bg-warning-bg border border-warning/35 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="text-heading">
+            <span className="font-semibold">พบรูปภาพขนาดใหญ่หรือซ้ำซ้อน {oversizedPeople.length} รายการ</span>
+            <span className="text-text-muted ml-1">
+              (ทำให้หน้าเว็บและหน้าแอดมินโหลดช้า สามารถกดปุ่มเพื่อย่อขนาดลงอัตโนมัติได้ทันที)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleOptimizeOversizedPeople()}
+            disabled={optimizingImages}
+            className="px-4 py-1.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+          >
+            {optimizingImages ? 'กำลังบีบอัดรูปภาพ...' : 'บีบอัดรูปภาพให้โหลดไวขึ้น'}
+          </button>
+        </div>
+      )}
+
       {/* People Table */}
       <div className="bg-surface-elevated border border-gold-border/20 rounded-sm shadow-editorial-sm overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-xs text-text-muted">กำลังโหลด...</div>
+        ) : loadError && people.length === 0 ? (
+          <div className="p-8 text-center space-y-3 text-xs">
+            <p className="text-error font-medium">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void fetchPeople(true)}
+              className="px-4 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              ลองโหลดใหม่
+            </button>
+          </div>
         ) : filteredPeople.length > 0 ? (
           <>
             <div className="px-4 py-2 bg-surface border-b border-gold-border/15 flex items-center justify-between text-[11px] text-text-muted">
@@ -428,6 +564,8 @@ export const AdminPeople: React.FC = () => {
                             <img
                               src={item.photo?.url || item.photoUrl}
                               alt={item.name}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           )}
@@ -526,6 +664,12 @@ export const AdminPeople: React.FC = () => {
             </div>
 
             <form onSubmit={handleSave} className="space-y-4 text-xs">
+              {formError && (
+                <div className="p-3 bg-error-bg border-l-2 border-error text-xs text-error">
+                  {formError}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-heading mb-1">หมวดหมู่ *</label>
@@ -633,7 +777,8 @@ export const AdminPeople: React.FC = () => {
                   onChange={(asset) => setPhoto(asset)}
                   aspectRatioLabel="สัดส่วนแนวตั้ง 4:5"
                   folder="people_photos"
-                  maxDimension={800}
+                  maxDimension={600}
+                  maxSizeMB={0.14}
                   hideUrlTab
                   hideAltText
                 />

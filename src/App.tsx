@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense } from 'react';
+import React, { Suspense } from 'react';
 import { createBrowserRouter, RouteObject, RouterProvider } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { useTranslation } from 'react-i18next';
@@ -12,42 +12,44 @@ import { AdminAuthProvider } from './admin/AdminAuthContext';
 import { SiteSettingsProvider } from './context/SiteSettingsContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { Emblem } from './components/common/Emblem';
+import { RouteErrorFallback } from './components/common/RouteErrorFallback';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
-// Lazy-load all pages for optimal performance & code splitting
-const Home = lazy(() => import('./pages/Home').then(m => ({ default: m.Home })));
-const News = lazy(() => import('./pages/News').then(m => ({ default: m.News })));
-const NewsDetail = lazy(() => import('./pages/NewsDetail').then(m => ({ default: m.NewsDetail })));
-const CalendarPage = lazy(() => import('./pages/Calendar').then(m => ({ default: m.CalendarPage })));
-const Downloads = lazy(() => import('./pages/Downloads').then(m => ({ default: m.Downloads })));
-const AboutEmblem = lazy(() => import('./pages/about/AboutEmblem').then(m => ({ default: m.AboutEmblem })));
-const AboutAuthority = lazy(() => import('./pages/about/AboutAuthority').then(m => ({ default: m.AboutAuthority })));
-const AboutBoard = lazy(() => import('./pages/about/AboutBoard').then(m => ({ default: m.AboutBoard })));
-const AboutAdvisors = lazy(() => import('./pages/about/AboutAdvisors').then(m => ({ default: m.AboutAdvisors })));
-const AboutHall = lazy(() => import('./pages/about/AboutHall').then(m => ({ default: m.AboutHall })));
-const Complaint = lazy(() => import('./pages/Complaint').then(m => ({ default: m.Complaint })));
-const TrackComplaint = lazy(() => import('./pages/TrackComplaint').then(m => ({ default: m.TrackComplaint })));
-const Contact = lazy(() => import('./pages/Contact').then(m => ({ default: m.Contact })));
-const NotFound = lazy(() => import('./pages/NotFound').then(m => ({ default: m.NotFound })));
-const AlumniDirectory = lazy(() => import('./pages/alumni/AlumniDirectory').then(m => ({ default: m.AlumniDirectory })));
-const AlumniCohort = lazy(() => import('./pages/alumni/AlumniCohort').then(m => ({ default: m.AlumniCohort })));
-const AlumniProfileRoute = lazy(() => import('./pages/alumni/AlumniProfileRoute').then(m => ({ default: m.AlumniProfileRoute })));
-const AlumniSubmit = lazy(() => import('./pages/alumni/AlumniSubmit').then(m => ({ default: m.AlumniSubmit })));
-const AlumniRequestPage = lazy(() => import('./pages/alumni/AlumniRequestPage').then(m => ({ default: m.AlumniRequestPage })));
+// Lazy-load all pages with retry & stale-chunk recovery
+const Home = lazyWithRetry(() => import('./pages/Home').then(m => ({ default: m.Home })));
+const News = lazyWithRetry(() => import('./pages/News').then(m => ({ default: m.News })));
+const NewsDetail = lazyWithRetry(() => import('./pages/NewsDetail').then(m => ({ default: m.NewsDetail })));
+const CalendarPage = lazyWithRetry(() => import('./pages/Calendar').then(m => ({ default: m.CalendarPage })));
+const Downloads = lazyWithRetry(() => import('./pages/Downloads').then(m => ({ default: m.Downloads })));
+const AboutEmblem = lazyWithRetry(() => import('./pages/about/AboutEmblem').then(m => ({ default: m.AboutEmblem })));
+const AboutAuthority = lazyWithRetry(() => import('./pages/about/AboutAuthority').then(m => ({ default: m.AboutAuthority })));
+const AboutBoard = lazyWithRetry(() => import('./pages/about/AboutBoard').then(m => ({ default: m.AboutBoard })));
+const AboutAdvisors = lazyWithRetry(() => import('./pages/about/AboutAdvisors').then(m => ({ default: m.AboutAdvisors })));
+const AboutHall = lazyWithRetry(() => import('./pages/about/AboutHall').then(m => ({ default: m.AboutHall })));
+const Complaint = lazyWithRetry(() => import('./pages/Complaint').then(m => ({ default: m.Complaint })));
+const TrackComplaint = lazyWithRetry(() => import('./pages/TrackComplaint').then(m => ({ default: m.TrackComplaint })));
+const Contact = lazyWithRetry(() => import('./pages/Contact').then(m => ({ default: m.Contact })));
+const NotFound = lazyWithRetry(() => import('./pages/NotFound').then(m => ({ default: m.NotFound })));
+const AlumniDirectory = lazyWithRetry(() => import('./pages/alumni/AlumniDirectory').then(m => ({ default: m.AlumniDirectory })));
+const AlumniCohort = lazyWithRetry(() => import('./pages/alumni/AlumniCohort').then(m => ({ default: m.AlumniCohort })));
+const AlumniProfileRoute = lazyWithRetry(() => import('./pages/alumni/AlumniProfileRoute').then(m => ({ default: m.AlumniProfileRoute })));
+const AlumniSubmit = lazyWithRetry(() => import('./pages/alumni/AlumniSubmit').then(m => ({ default: m.AlumniSubmit })));
+const AlumniRequestPage = lazyWithRetry(() => import('./pages/alumni/AlumniRequestPage').then(m => ({ default: m.AlumniRequestPage })));
 
 // Admin Lazy Pages
-const AdminLayout = lazy(() => import('./admin/AdminLayout').then(m => ({ default: m.AdminLayout })));
-const AdminDashboard = lazy(() => import('./admin/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
-const AdminBanners = lazy(() => import('./admin/AdminBanners').then(m => ({ default: m.AdminBanners })));
-const AdminNews = lazy(() => import('./admin/AdminNews').then(m => ({ default: m.AdminNews })));
-const AdminEvents = lazy(() => import('./admin/AdminEvents').then(m => ({ default: m.AdminEvents })));
-const AdminDownloads = lazy(() => import('./admin/AdminDownloads').then(m => ({ default: m.AdminDownloads })));
-const AdminPeople = lazy(() => import('./admin/AdminPeople').then(m => ({ default: m.AdminPeople })));
-const AdminCohorts = lazy(() => import('./admin/AdminCohorts').then(m => ({ default: m.AdminCohorts })));
-const AdminAlumni = lazy(() => import('./admin/AdminAlumni').then(m => ({ default: m.AdminAlumni })));
-const AdminAlumniInbox = lazy(() => import('./admin/AdminAlumniInbox').then(m => ({ default: m.AdminAlumniInbox })));
-const AdminComplaints = lazy(() => import('./admin/AdminComplaints').then(m => ({ default: m.AdminComplaints })));
-const AdminUsers = lazy(() => import('./admin/AdminUsers').then(m => ({ default: m.AdminUsers })));
-const AdminSettings = lazy(() => import('./admin/AdminSettings').then(m => ({ default: m.AdminSettings })));
+const AdminLayout = lazyWithRetry(() => import('./admin/AdminLayout').then(m => ({ default: m.AdminLayout })));
+const AdminDashboard = lazyWithRetry(() => import('./admin/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
+const AdminBanners = lazyWithRetry(() => import('./admin/AdminBanners').then(m => ({ default: m.AdminBanners })));
+const AdminNews = lazyWithRetry(() => import('./admin/AdminNews').then(m => ({ default: m.AdminNews })));
+const AdminEvents = lazyWithRetry(() => import('./admin/AdminEvents').then(m => ({ default: m.AdminEvents })));
+const AdminDownloads = lazyWithRetry(() => import('./admin/AdminDownloads').then(m => ({ default: m.AdminDownloads })));
+const AdminPeople = lazyWithRetry(() => import('./admin/AdminPeople').then(m => ({ default: m.AdminPeople })));
+const AdminCohorts = lazyWithRetry(() => import('./admin/AdminCohorts').then(m => ({ default: m.AdminCohorts })));
+const AdminAlumni = lazyWithRetry(() => import('./admin/AdminAlumni').then(m => ({ default: m.AdminAlumni })));
+const AdminAlumniInbox = lazyWithRetry(() => import('./admin/AdminAlumniInbox').then(m => ({ default: m.AdminAlumniInbox })));
+const AdminComplaints = lazyWithRetry(() => import('./admin/AdminComplaints').then(m => ({ default: m.AdminComplaints })));
+const AdminUsers = lazyWithRetry(() => import('./admin/AdminUsers').then(m => ({ default: m.AdminUsers })));
+const AdminSettings = lazyWithRetry(() => import('./admin/AdminSettings').then(m => ({ default: m.AdminSettings })));
 
 // ตัวแสดงสถานะระหว่างโหลดหน้าแบบ Lazy Load
 const PageFallback: React.FC = () => {
@@ -231,6 +233,7 @@ const router = createBrowserRouter([
   {
     path: '/',
     element: <MainLayout />,
+    errorElement: <RouteErrorFallback />,
     children: publicChildrenRoutes,
   },
 
@@ -238,6 +241,7 @@ const router = createBrowserRouter([
   {
     path: '/en',
     element: <MainLayout />,
+    errorElement: <RouteErrorFallback />,
     children: publicChildrenRoutes,
   },
 
@@ -249,6 +253,7 @@ const router = createBrowserRouter([
         <AdminLayout />
       </Suspense>
     ),
+    errorElement: <RouteErrorFallback />,
     children: [
       {
         index: true,

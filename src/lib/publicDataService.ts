@@ -36,6 +36,9 @@ let eventsInFlight: Promise<EventItem[]> | null = null;
 let peopleCache: CacheEntry<PersonItem[]> | null = null;
 let peopleInFlight: Promise<PersonItem[]> | null = null;
 
+let presidentCandidatesCache: CacheEntry<PersonItem[]> | null = null;
+let presidentCandidatesInFlight: Promise<PersonItem[]> | null = null;
+
 let downloadsCache: CacheEntry<DownloadItem[]> | null = null;
 let downloadsInFlight: Promise<DownloadItem[]> | null = null;
 
@@ -105,6 +108,10 @@ export function getCachedEventsSync(): EventItem[] | null {
 
 export function getCachedPeopleSync(): PersonItem[] | null {
   return peopleCache?.data ?? null;
+}
+
+export function getCachedPresidentCandidatesSync(): PersonItem[] | null {
+  return peopleCache?.data ?? presidentCandidatesCache?.data ?? null;
 }
 
 export function getCachedDownloadsSync(): DownloadItem[] | null {
@@ -253,7 +260,7 @@ export async function loadNewsArticle(
 }
 
 /**
- * Fetch active Hero banners with cache-first hydration
+ * Fetch active Hero banners with cache-first hydration and stale-while-revalidate
  */
 export async function loadActiveBanners(
   onUpdate?: (items: BannerItem[]) => void
@@ -264,8 +271,14 @@ export async function loadActiveBanners(
     if (now - bannersCache.fetchedAt < CACHE_TTL_MS) {
       return bannersCache.data;
     }
+    void fetchFreshBanners(onUpdate);
+    return bannersCache.data;
   }
 
+  return fetchFreshBanners(onUpdate);
+}
+
+async function fetchFreshBanners(onUpdate?: (items: BannerItem[]) => void): Promise<BannerItem[]> {
   if (bannersInFlight) {
     const res = await bannersInFlight;
     onUpdate?.(res);
@@ -319,7 +332,7 @@ export async function loadActiveBanners(
 }
 
 /**
- * Fetch published events with cache-first hydration
+ * Fetch published events with cache-first hydration and stale-while-revalidate
  */
 export async function loadPublishedEvents(
   onUpdate?: (items: EventItem[]) => void
@@ -330,8 +343,14 @@ export async function loadPublishedEvents(
     if (now - eventsCache.fetchedAt < CACHE_TTL_MS) {
       return eventsCache.data;
     }
+    void fetchFreshEvents(onUpdate);
+    return eventsCache.data;
   }
 
+  return fetchFreshEvents(onUpdate);
+}
+
+async function fetchFreshEvents(onUpdate?: (items: EventItem[]) => void): Promise<EventItem[]> {
   if (eventsInFlight) {
     const res = await eventsInFlight;
     onUpdate?.(res);
@@ -379,7 +398,80 @@ export async function loadPublishedEvents(
 }
 
 /**
- * Fetch people directory with cache-first hydration
+ * Lightweight president-role query for Home hero card (avoids downloading full board/advisors photos).
+ */
+export async function loadPresidentCandidates(
+  onUpdate?: (items: PersonItem[]) => void
+): Promise<PersonItem[]> {
+  if (peopleCache) {
+    onUpdate?.(peopleCache.data);
+    if (Date.now() - peopleCache.fetchedAt < CACHE_TTL_MS) {
+      return peopleCache.data;
+    }
+  }
+
+  const now = Date.now();
+  if (presidentCandidatesCache) {
+    onUpdate?.(presidentCandidatesCache.data);
+    if (now - presidentCandidatesCache.fetchedAt < CACHE_TTL_MS) {
+      return presidentCandidatesCache.data;
+    }
+    void fetchFreshPresidentCandidates(onUpdate);
+    return presidentCandidatesCache.data;
+  }
+
+  return fetchFreshPresidentCandidates(onUpdate);
+}
+
+async function fetchFreshPresidentCandidates(
+  onUpdate?: (items: PersonItem[]) => void
+): Promise<PersonItem[]> {
+  if (presidentCandidatesInFlight) {
+    const res = await presidentCandidatesInFlight;
+    onUpdate?.(res);
+    return res;
+  }
+
+  const presQuery = query(collection(db, 'people'), where('role', '==', 'president'));
+  presidentCandidatesInFlight = (async () => {
+    if (!presidentCandidatesCache && onUpdate) {
+      try {
+        const cachedSnap = await getDocsFromCache(presQuery);
+        if (!cachedSnap.empty) {
+          const list: PersonItem[] = [];
+          cachedSnap.forEach((d) => list.push({ id: d.id, ...d.data() } as PersonItem));
+          presidentCandidatesCache = {
+            data: list,
+            signature: buildPeopleSignature(list),
+            fetchedAt: 0,
+          };
+          onUpdate(list);
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    const snap = await getDocs(presQuery);
+    const list: PersonItem[] = [];
+    snap.forEach((d) => list.push({ id: d.id, ...d.data() } as PersonItem));
+
+    const sig = buildPeopleSignature(list);
+    const changed = !presidentCandidatesCache || presidentCandidatesCache.signature !== sig;
+    presidentCandidatesCache = { data: list, signature: sig, fetchedAt: Date.now() };
+    if (changed) onUpdate?.(list);
+    return list;
+  })();
+
+  try {
+    return await presidentCandidatesInFlight;
+  } finally {
+    presidentCandidatesInFlight = null;
+  }
+}
+
+/**
+ * Fetch people directory with cache-first hydration and stale-while-revalidate
  */
 export async function loadPeopleList(
   onUpdate?: (items: PersonItem[]) => void
@@ -390,8 +482,14 @@ export async function loadPeopleList(
     if (now - peopleCache.fetchedAt < CACHE_TTL_MS) {
       return peopleCache.data;
     }
+    void fetchFreshPeople(onUpdate);
+    return peopleCache.data;
   }
 
+  return fetchFreshPeople(onUpdate);
+}
+
+async function fetchFreshPeople(onUpdate?: (items: PersonItem[]) => void): Promise<PersonItem[]> {
   if (peopleInFlight) {
     const res = await peopleInFlight;
     onUpdate?.(res);
@@ -437,7 +535,7 @@ export async function loadPeopleList(
 }
 
 /**
- * Fetch downloadable documents list with cache-first hydration
+ * Fetch downloadable documents list with cache-first hydration and stale-while-revalidate
  */
 export async function loadDownloads(
   onUpdate?: (items: DownloadItem[]) => void,
@@ -449,8 +547,16 @@ export async function loadDownloads(
     if (now - downloadsCache.fetchedAt < CACHE_TTL_MS) {
       return downloadsCache.data;
     }
+    void fetchFreshDownloads(onUpdate);
+    return downloadsCache.data;
   }
 
+  return fetchFreshDownloads(onUpdate);
+}
+
+async function fetchFreshDownloads(
+  onUpdate?: (items: DownloadItem[]) => void
+): Promise<DownloadItem[]> {
   if (downloadsInFlight) {
     const res = await downloadsInFlight;
     onUpdate?.(res);
@@ -788,7 +894,10 @@ export function invalidatePublicDataCache(
   if (target === 'news' || target === 'all') newsCache = null;
   if (target === 'banners' || target === 'all') bannersCache = null;
   if (target === 'events' || target === 'all') eventsCache = null;
-  if (target === 'people' || target === 'all') peopleCache = null;
+  if (target === 'people' || target === 'all') {
+    peopleCache = null;
+    presidentCandidatesCache = null;
+  }
   if (target === 'downloads' || target === 'all') downloadsCache = null;
   if (target === 'cohorts' || target === 'all') cohortsCache = null;
   if (target === 'alumni' || target === 'all') alumniCohortCache.clear();

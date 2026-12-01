@@ -5,20 +5,45 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, getDocsFromCache, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Alumni, Cohort, ImageAsset } from '../types';
 import { ImageUploader } from '../components/common/ImageUploader';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import { getCachedCohortsSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import { estimateDocumentUtf8Bytes } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { normalizeClassroomTag, sortClassrooms } from '../lib/alumniUtils';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 
+function sortCohortItems(items: Cohort[]): Cohort[] {
+  return [...items].sort((a, b) => (b.number || 0) - (a.number || 0));
+}
+
+function buildAlumniStatsMap(snap: { forEach: (cb: (d: { data: () => unknown }) => void) => void }) {
+  const statsMap: Record<string, { total: number; approved: number }> = {};
+  snap.forEach((d) => {
+    const a = d.data() as Alumni;
+    if (!a.cohortId) return;
+    if (!statsMap[a.cohortId]) {
+      statsMap[a.cohortId] = { total: 0, approved: 0 };
+    }
+    statsMap[a.cohortId].total += 1;
+    if (a.published && a.status === 'approved' && a.consent?.publishProfile) {
+      statsMap[a.cohortId].approved += 1;
+    }
+  });
+  return statsMap;
+}
+
 export const AdminCohorts: React.FC = () => {
-  const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  const initialCohorts = getCachedCohortsSync();
+  const [cohorts, setCohorts] = useState<Cohort[]>(() =>
+    initialCohorts ? sortCohortItems(initialCohorts) : []
+  );
   const [alumniStats, setAlumniStats] = useState<Record<string, { total: number; approved: number }>>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCohorts);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
   // Modal State
@@ -52,44 +77,66 @@ export const AdminCohorts: React.FC = () => {
   const [memberCount, setMemberCount] = useState<number>(0);
   const [published, setPublished] = useState<boolean>(true);
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const [cohortsSnap, alumniSnap] = await Promise.all([
-        getDocs(collection(db, 'cohorts')),
-        getDocs(collection(db, 'alumni')),
-      ]);
+  const fetchData = async (showSpinnerIfEmpty = true) => {
+    setLoadError(null);
+    let hasShownCohorts = cohorts.length > 0;
 
+    if (!hasShownCohorts) {
+      try {
+        const cachedCohortsSnap = await getDocsFromCache(collection(db, 'cohorts'));
+        if (!cachedCohortsSnap.empty) {
+          const cachedList: Cohort[] = [];
+          cachedCohortsSnap.forEach((d) => cachedList.push({ id: d.id, ...d.data() } as Cohort));
+          setCohorts(sortCohortItems(cachedList));
+          setLoading(false);
+          hasShownCohorts = true;
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    if (!hasShownCohorts && showSpinnerIfEmpty) {
+      setLoading(true);
+    }
+
+    // Hydrate alumni stats from cache immediately if available, then refresh in background without blocking cohorts UI
+    void (async () => {
+      try {
+        const cachedAlumni = await getDocsFromCache(collection(db, 'alumni'));
+        if (!cachedAlumni.empty) {
+          setAlumniStats(buildAlumniStatsMap(cachedAlumni));
+        }
+      } catch {
+        // Ignore cache miss
+      }
+      try {
+        const freshAlumni = await getDocs(collection(db, 'alumni'));
+        setAlumniStats(buildAlumniStatsMap(freshAlumni));
+      } catch {
+        // Stats refresh failure should not block cohort management
+      }
+    })();
+
+    try {
+      const cohortsSnap = await getDocs(collection(db, 'cohorts'));
       const cohortList: Cohort[] = [];
       cohortsSnap.forEach((d) => {
         cohortList.push({ id: d.id, ...d.data() } as Cohort);
       });
-      cohortList.sort((a, b) => (b.number || 0) - (a.number || 0));
-
-      const statsMap: Record<string, { total: number; approved: number }> = {};
-      alumniSnap.forEach((d) => {
-        const a = d.data() as Alumni;
-        if (!a.cohortId) return;
-        if (!statsMap[a.cohortId]) {
-          statsMap[a.cohortId] = { total: 0, approved: 0 };
-        }
-        statsMap[a.cohortId].total += 1;
-        if (a.published && a.status === 'approved' && a.consent?.publishProfile) {
-          statsMap[a.cohortId].approved += 1;
-        }
-      });
-
-      setCohorts(cohortList);
-      setAlumniStats(statsMap);
+      setCohorts(sortCohortItems(cohortList));
     } catch (err) {
       console.error('Could not fetch cohorts:', err);
+      if (!hasShownCohorts) {
+        setLoadError('ไม่สามารถโหลดข้อมูลรุ่นศิษย์เก่าได้ กรุณาลองใหม่อีกครั้ง');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void fetchData();
+    void fetchData(true);
   }, []);
 
   const handleOpenCreate = () => {
@@ -247,10 +294,15 @@ export const AdminCohorts: React.FC = () => {
         };
       }
 
+      if (estimateDocumentUtf8Bytes(cohortPayload) > 950_000) {
+        setFormError('ขนาดภาพปกรุ่นใหญ่เกินกว่าที่ฐานข้อมูลรองรับ กรุณาเลือกรูปใหม่ที่มีขนาดเล็กลง');
+        return;
+      }
+
       await setDoc(doc(db, 'cohorts', id), cohortPayload);
       invalidatePublicDataCache('cohorts');
       setIsModalOpen(false);
-      await fetchData();
+      await fetchData(false);
       setSuccessModalTitle(editingItem ? 'อัปเดตข้อมูลรุ่นเรียบร้อยแล้ว' : 'เพิ่มรุ่นศิษย์เก่าเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Save cohort failed:', err);
@@ -268,7 +320,7 @@ export const AdminCohorts: React.FC = () => {
         updatedAt: new Date().toISOString(),
       });
       invalidatePublicDataCache('cohorts');
-      await fetchData();
+      await fetchData(false);
     } catch (err) {
       console.error('Toggle cohort publish failed:', err);
     }
@@ -280,7 +332,7 @@ export const AdminCohorts: React.FC = () => {
       await deleteDoc(doc(db, 'cohorts', id));
       invalidatePublicDataCache('cohorts');
       setDeleteTarget(null);
-      await fetchData();
+      await fetchData(false);
       setSuccessModalTitle('ลบข้อมูลรุ่นเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Delete cohort failed:', err);
@@ -349,6 +401,17 @@ export const AdminCohorts: React.FC = () => {
       <div className="bg-surface-elevated border border-gold-border/20 rounded-sm shadow-editorial-sm overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-xs text-text-muted">กำลังโหลดข้อมูลรุ่น...</div>
+        ) : loadError && cohorts.length === 0 ? (
+          <div className="p-8 text-center space-y-3 text-xs">
+            <p className="text-error font-medium">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void fetchData(true)}
+              className="px-4 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              ลองโหลดใหม่
+            </button>
+          </div>
         ) : filteredCohorts.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -672,8 +735,8 @@ export const AdminCohorts: React.FC = () => {
                   value={cover}
                   onChange={setCover}
                   folder="cohort_covers"
-                  maxDimension={1200}
-                  maxSizeMB={0.5}
+                  maxDimension={1000}
+                  maxSizeMB={0.22}
                   aspectRatioLabel="16:9 หรือ 4:3"
                   hideUrlTab
                   hideAltText

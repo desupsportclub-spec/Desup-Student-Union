@@ -5,7 +5,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, getDocsFromCache, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   Alumni,
@@ -17,7 +17,8 @@ import {
 } from '../types';
 import { ImageUploader } from '../components/common/ImageUploader';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import { getCachedCohortsSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
 import { hasAnyEnTranslation, pick } from '../lib/l10n';
 import { normalizeContactsByConsent } from '../lib/socialSanitize';
 import {
@@ -31,6 +32,24 @@ import {
 } from '../lib/alumniUtils';
 import { syncCohortMemberCounts } from '../lib/alumniModeration';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
+
+function sortAlumniItems(items: Alumni[]): Alumni[] {
+  const collator = new Intl.Collator('th');
+  return [...items].sort((a, b) => {
+    const roomCmp = collator.compare(a.classroom || '', b.classroom || '');
+    if (roomCmp !== 0) return roomCmp;
+    return collator.compare(a.firstName?.th || '', b.firstName?.th || '');
+  });
+}
+
+function isOversizedAlumniPhotos(item: Alumni): boolean {
+  const thenUrl = item.photoThen?.url || '';
+  const nowUrl = item.photoNow?.url || '';
+  return (
+    (thenUrl.startsWith('data:image/') && thenUrl.length > 240_000) ||
+    (nowUrl.startsWith('data:image/') && nowUrl.length > 240_000)
+  );
+}
 
 const STATUS_BADGE: Record<AlumniStatus, { label: string; className: string }> = {
   approved: {
@@ -50,9 +69,14 @@ const STATUS_BADGE: Record<AlumniStatus, { label: string; className: string }> =
 export const AdminAlumni: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkedEditIdRef = useRef<string | null>(searchParams.get('edit'));
-  const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  const initialCohorts = getCachedCohortsSync();
+  const [cohorts, setCohorts] = useState<Cohort[]>(() =>
+    initialCohorts ? [...initialCohorts].sort((a, b) => (b.number || 0) - (a.number || 0)) : []
+  );
   const [alumniList, setAlumniList] = useState<Alumni[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [optimizingImages, setOptimizingImages] = useState(false);
 
   // Filters
   const [filterCohortId, setFilterCohortId] = useState<string>('all');
@@ -100,8 +124,38 @@ export const AdminAlumni: React.FC = () => {
   const [status, setStatus] = useState<AlumniStatus>('approved');
   const [published, setPublished] = useState(true);
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (showSpinnerIfEmpty = true) => {
+    setLoadError(null);
+    let hasShownData = alumniList.length > 0;
+
+    if (!hasShownData) {
+      try {
+        const [cachedCohortsSnap, cachedAlumniSnap] = await Promise.all([
+          getDocsFromCache(collection(db, 'cohorts')),
+          getDocsFromCache(collection(db, 'alumni')),
+        ]);
+        if (!cachedCohortsSnap.empty) {
+          const cachedCohorts: Cohort[] = [];
+          cachedCohortsSnap.forEach((d) => cachedCohorts.push({ id: d.id, ...d.data() } as Cohort));
+          cachedCohorts.sort((a, b) => (b.number || 0) - (a.number || 0));
+          setCohorts(cachedCohorts);
+        }
+        if (!cachedAlumniSnap.empty) {
+          const cachedAlumni: Alumni[] = [];
+          cachedAlumniSnap.forEach((d) => cachedAlumni.push({ id: d.id, ...d.data() } as Alumni));
+          setAlumniList(sortAlumniItems(cachedAlumni));
+          setLoading(false);
+          hasShownData = true;
+        }
+      } catch {
+        // Cache miss expected
+      }
+    }
+
+    if (!hasShownData && showSpinnerIfEmpty) {
+      setLoading(true);
+    }
+
     try {
       const [cohortsSnap, alumniSnap] = await Promise.all([
         getDocs(collection(db, 'cohorts')),
@@ -114,24 +168,21 @@ export const AdminAlumni: React.FC = () => {
 
       const alumniItems: Alumni[] = [];
       alumniSnap.forEach((d) => alumniItems.push({ id: d.id, ...d.data() } as Alumni));
-      const collator = new Intl.Collator('th');
-      alumniItems.sort((a, b) => {
-        const roomCmp = collator.compare(a.classroom || '', b.classroom || '');
-        if (roomCmp !== 0) return roomCmp;
-        return collator.compare(a.firstName?.th || '', b.firstName?.th || '');
-      });
 
       setCohorts(cohortList);
-      setAlumniList(alumniItems);
+      setAlumniList(sortAlumniItems(alumniItems));
     } catch (err) {
       console.error('Could not fetch alumni admin data:', err);
+      if (!hasShownData) {
+        setLoadError('ไม่สามารถโหลดข้อมูลศิษย์เก่าได้ กรุณาลองใหม่อีกครั้ง');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void fetchData();
+    void fetchData(true);
   }, []);
 
   useEffect(() => {
@@ -409,12 +460,18 @@ export const AdminAlumni: React.FC = () => {
         };
       }
 
+      if (estimateDocumentUtf8Bytes(payload) > 950_000) {
+        setFormError('ขนาดรูปภาพรวมสองรูปใหญ่เกินกว่าที่ฐานข้อมูลรองรับ กรุณาอัปโหลดรูปที่เล็กลง');
+        setSaving(false);
+        return;
+      }
+
       await setDoc(doc(db, 'alumni', id), payload);
       await syncCohortMemberCount([cohortId, editingItem?.cohortId || '']);
       invalidatePublicDataCache('alumni');
 
       setIsModalOpen(false);
-      await fetchData();
+      await fetchData(false);
       setSuccessModalTitle(editingItem ? 'อัปเดตข้อมูลศิษย์เก่าเรียบร้อยแล้ว' : 'เพิ่มข้อมูลศิษย์เก่าเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Save alumni failed:', err);
@@ -436,7 +493,7 @@ export const AdminAlumni: React.FC = () => {
       });
       await syncCohortMemberCount([item.cohortId]);
       invalidatePublicDataCache('alumni');
-      await fetchData();
+      await fetchData(false);
     } catch (err) {
       console.error('Toggle alumni publish failed:', err);
     }
@@ -450,12 +507,57 @@ export const AdminAlumni: React.FC = () => {
       await syncCohortMemberCount([target.cohortId]);
       invalidatePublicDataCache('alumni');
       setDeleteTarget(null);
-      await fetchData();
+      await fetchData(false);
       setSuccessModalTitle('ลบข้อมูลศิษย์เก่าเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Delete alumni failed:', err);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const oversizedAlumni = alumniList.filter((a) => a.id && isOversizedAlumniPhotos(a));
+
+  const handleOptimizeOversizedAlumni = async () => {
+    if (optimizingImages || oversizedAlumni.length === 0) return;
+    setOptimizingImages(true);
+    let updatedCount = 0;
+    const nowISO = new Date().toISOString();
+
+    try {
+      for (const item of oversizedAlumni) {
+        if (!item.id) continue;
+        const updates: Record<string, unknown> = { updatedAt: nowISO };
+
+        if (item.photoThen?.url?.startsWith('data:image/') && item.photoThen.url.length > 240_000) {
+          updates.photoThen = await recompressDataUrl(item.photoThen.url, {
+            maxDimension: 720,
+            maxSizeMB: 0.16,
+            alt: item.photoThen.alt || '',
+          });
+        }
+        if (item.photoNow?.url?.startsWith('data:image/') && item.photoNow.url.length > 240_000) {
+          updates.photoNow = await recompressDataUrl(item.photoNow.url, {
+            maxDimension: 720,
+            maxSizeMB: 0.16,
+            alt: item.photoNow.alt || '',
+          });
+        }
+
+        await updateDoc(doc(db, 'alumni', item.id), updates);
+        updatedCount += 1;
+      }
+
+      invalidatePublicDataCache('alumni');
+      await fetchData(false);
+      if (updatedCount > 0) {
+        setSuccessModalTitle(`บีบอัดรูปภาพศิษย์เก่า ${updatedCount} รายการเรียบร้อยแล้ว`);
+      }
+    } catch (err) {
+      console.error('Optimize alumni photos failed:', err);
+      setLoadError('บีบอัดรูปภาพศิษย์เก่าบางรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setOptimizingImages(false);
     }
   };
 
@@ -598,10 +700,40 @@ export const AdminAlumni: React.FC = () => {
         />
       </div>
 
+      {oversizedAlumni.length > 0 && (
+        <div className="p-3.5 bg-warning-bg border border-warning/35 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="text-heading">
+            <span className="font-semibold">พบรูปภาพศิษย์เก่าขนาดใหญ่ {oversizedAlumni.length} รายการ</span>
+            <span className="text-text-muted ml-1">
+              (กดปุ่มเพื่อย่อขนาดภาพให้หน้าทำเนียบรุ่นโหลดไวขึ้นทันที)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleOptimizeOversizedAlumni()}
+            disabled={optimizingImages}
+            className="px-4 py-1.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+          >
+            {optimizingImages ? 'กำลังบีบอัดรูปภาพ...' : 'บีบอัดรูปศิษย์เก่าให้โหลดไวขึ้น'}
+          </button>
+        </div>
+      )}
+
       {/* Table */}
       <div className="bg-surface-elevated border border-gold-border/20 rounded-sm shadow-editorial-sm overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-xs text-text-muted">กำลังโหลดรายชื่อศิษย์เก่า...</div>
+        ) : loadError && alumniList.length === 0 ? (
+          <div className="p-8 text-center space-y-3 text-xs">
+            <p className="text-error font-medium">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void fetchData(true)}
+              className="px-4 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              ลองโหลดใหม่
+            </button>
+          </div>
         ) : filteredAlumni.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -634,6 +766,8 @@ export const AdminAlumni: React.FC = () => {
                               <img
                                 src={item.photoThen.url}
                                 alt={`${fullName} สมัยเรียน`}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                               />
                             )}
@@ -643,6 +777,8 @@ export const AdminAlumni: React.FC = () => {
                               <img
                                 src={item.photoNow.url}
                                 alt={`${fullName} ปัจจุบัน`}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                               />
                             )}
@@ -996,8 +1132,8 @@ export const AdminAlumni: React.FC = () => {
                     value={photoThen}
                     onChange={setPhotoThen}
                     folder="alumni_photos"
-                    maxDimension={900}
-                    maxSizeMB={0.4}
+                    maxDimension={720}
+                    maxSizeMB={0.16}
                     aspectRatioLabel="แนวตั้ง 3:4"
                     hideUrlTab
                     hideAltText
@@ -1009,8 +1145,8 @@ export const AdminAlumni: React.FC = () => {
                     value={photoNow}
                     onChange={setPhotoNow}
                     folder="alumni_photos"
-                    maxDimension={900}
-                    maxSizeMB={0.4}
+                    maxDimension={720}
+                    maxSizeMB={0.16}
                     aspectRatioLabel="แนวตั้ง 3:4"
                     hideUrlTab
                     hideAltText

@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, getDocs, doc, getDoc } from 'firebase/firestore';
+import { collection, getDocs, getDocsFromCache, getCountFromServer, doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { ComplaintItem } from '../types';
 import { formatNumber, formatThaiDate } from '../lib/format';
@@ -24,40 +24,72 @@ export const AdminDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+
     async function loadStats() {
       setLoading(true);
       try {
-        // Complaints
-        const compSnap = await getDocs(collection(db, 'complaints'));
-        const compList: ComplaintItem[] = [];
-        compSnap.forEach((d) => {
-          compList.push({ id: d.id, ...d.data() } as ComplaintItem);
-        });
-        compList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        setComplaints(compList);
-        void syncComplaintStatsToSettings(computeComplaintStats(compList));
+        try {
+          const cachedComp = await getDocsFromCache(collection(db, 'complaints'));
+          if (!cachedComp.empty && active) {
+            const cachedList: ComplaintItem[] = [];
+            cachedComp.forEach((d) => cachedList.push({ id: d.id, ...d.data() } as ComplaintItem));
+            cachedList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+            setComplaints(cachedList);
+          }
+        } catch {
+          // Cache miss expected
+        }
 
-        // News count
-        const newsSnap = await getDocs(collection(db, 'news'));
-        setNewsCount(newsSnap.size);
+        const countNewsPromise = getCountFromServer(collection(db, 'news'))
+          .then((snap) => snap.data().count)
+          .catch(async () => (await getDocs(collection(db, 'news'))).size);
 
-        // Events count
-        const eventsSnap = await getDocs(collection(db, 'events'));
-        setEventsCount(eventsSnap.size);
+        const countEventsPromise = getCountFromServer(collection(db, 'events'))
+          .then((snap) => snap.data().count)
+          .catch(async () => (await getDocs(collection(db, 'events'))).size);
 
-        // Visits
-        const settingsSnap = await getDoc(doc(db, 'settings', 'site'));
-        if (settingsSnap.exists()) {
-          setTotalVisits(settingsSnap.data().totalVisits || 0);
+        const [compRes, newsRes, eventsRes, settingsRes] = await Promise.allSettled([
+          getDocs(collection(db, 'complaints')),
+          countNewsPromise,
+          countEventsPromise,
+          getDoc(doc(db, 'settings', 'site')),
+        ]);
+
+        if (!active) return;
+
+        if (compRes.status === 'fulfilled') {
+          const compList: ComplaintItem[] = [];
+          compRes.value.forEach((d) => {
+            compList.push({ id: d.id, ...d.data() } as ComplaintItem);
+          });
+          compList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setComplaints(compList);
+          void syncComplaintStatsToSettings(computeComplaintStats(compList));
+        }
+
+        if (newsRes.status === 'fulfilled') {
+          setNewsCount(newsRes.value);
+        }
+
+        if (eventsRes.status === 'fulfilled') {
+          setEventsCount(eventsRes.value);
+        }
+
+        if (settingsRes.status === 'fulfilled' && settingsRes.value.exists()) {
+          setTotalVisits(settingsRes.value.data().totalVisits || 0);
         }
       } catch (err) {
         console.warn("Could not load dashboard stats:", err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
 
-    loadStats();
+    void loadStats();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const pendingComplaints = complaints.filter(c => c.status === 'received' || c.status === 'considering');

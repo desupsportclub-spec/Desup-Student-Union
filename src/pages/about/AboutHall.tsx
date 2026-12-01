@@ -100,6 +100,8 @@ export const AboutHall: React.FC = () => {
                             <img
                               src={pres.photo?.url || pres.photoUrl}
                               alt={nameRes.text}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           )}

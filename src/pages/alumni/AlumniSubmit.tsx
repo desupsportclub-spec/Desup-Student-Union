@@ -14,6 +14,7 @@ import { LockKey, ShieldCheck } from '@phosphor-icons/react';
 import { db, OperationType } from '../../lib/firebase';
 import { Cohort, ImageAsset, L10n } from '../../types';
 import { loadPublishedCohorts, getCachedCohortsSync } from '../../lib/publicDataService';
+import { estimateDocumentUtf8Bytes } from '../../lib/imageService';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSiteSettings } from '../../context/SiteSettingsContext';
 import { pick } from '../../lib/l10n';
@@ -313,6 +314,11 @@ export const AlumniSubmit: React.FC = () => {
       if (values.studentId.trim()) privateDoc.studentId = values.studentId.trim();
       if (values.phone.trim()) privateDoc.phone = values.phone.trim();
       if (values.email.trim()) privateDoc.email = values.email.trim();
+
+      if (estimateDocumentUtf8Bytes(publicDoc) > 950_000) {
+        setSubmitError(t('alumniSubmit.errors.submitFailed'));
+        return;
+      }
 
       const batch = writeBatch(db);
       batch.set(alumniRef, publicDoc);
@@ -752,8 +758,8 @@ export const AlumniSubmit: React.FC = () => {
                   onChange={setPhotoThen}
                   aspectRatioLabel={t('alumniSubmit.sectionPhotos.photoRatioHint')}
                   folder="alumni_photos"
-                  maxDimension={900}
-                  maxSizeMB={0.4}
+                  maxDimension={720}
+                  maxSizeMB={0.16}
                   hideUrlTab
                   hideAltText
                   useI18n
@@ -769,8 +775,8 @@ export const AlumniSubmit: React.FC = () => {
                   onChange={setPhotoNow}
                   aspectRatioLabel={t('alumniSubmit.sectionPhotos.photoRatioHint')}
                   folder="alumni_photos"
-                  maxDimension={900}
-                  maxSizeMB={0.4}
+                  maxDimension={720}
+                  maxSizeMB={0.16}
                   hideUrlTab
                   hideAltText
                   useI18n

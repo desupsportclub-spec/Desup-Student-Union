@@ -139,6 +139,8 @@ export const AboutBoard: React.FC = () => {
                       <img
                         src={member.photo?.url || member.photoUrl}
                         alt={nameRes.text}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500 ease-out"
                       />
                     )}

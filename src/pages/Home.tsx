@@ -15,9 +15,10 @@ import {
   getCachedBannersSync,
   getCachedEventsSync,
   getCachedNewsSync,
-  getCachedPeopleSync,
+  getCachedPresidentCandidatesSync,
   loadActiveBanners,
   loadPeopleList,
+  loadPresidentCandidates,
   loadPublishedEvents,
   loadPublishedNews,
 } from '../lib/publicDataService';
@@ -91,7 +92,7 @@ export const Home: React.FC = () => {
   const initialNews = getCachedNewsSync();
   const initialNewsSplit = initialNews ? splitHomeNews(initialNews) : null;
   const initialEvents = getCachedEventsSync();
-  const initialPeople = getCachedPeopleSync();
+  const initialPeople = getCachedPresidentCandidatesSync();
 
   const [banners, setBanners] = useState<BannerItem[]>(() => getCachedBannersSync() || []);
   const [featuredNews, setFeaturedNews] = useState<NewsItem | null>(() => initialNewsSplit?.featured || null);
@@ -146,9 +147,21 @@ export const Home: React.FC = () => {
       setUpcomingEvents(list.filter((e) => isEventActiveOrUpcoming(e)).slice(0, 6));
     });
 
-    const loadPeopleTask = loadPeopleList((list) => {
+    const loadPeopleTask = loadPresidentCandidates((list) => {
       if (!active) return;
-      setPresident(resolveCurrentPresident(list, academicYearTH));
+      const resolved = resolveCurrentPresident(list, academicYearTH);
+      if (resolved) setPresident(resolved);
+    }).then((list) => {
+      if (!active) return;
+      const resolved = resolveCurrentPresident(list, academicYearTH);
+      if (resolved) {
+        setPresident(resolved);
+        return;
+      }
+      return loadPeopleList((fullList) => {
+        if (!active) return;
+        setPresident(resolveCurrentPresident(fullList, academicYearTH));
+      });
     });
 
     const loadComplaintsTask = auth.currentUser
