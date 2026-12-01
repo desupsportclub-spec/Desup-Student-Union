@@ -148,6 +148,17 @@ export interface Achievement {
   yearTH: number;
   level?: ProfileLevel;
   note?: L10n;
+  photoIds?: string[];
+  photos?: ImageAsset[];
+}
+
+export interface PersonProfileMedia {
+  id?: string;
+  personId: string;
+  achievementId: string;
+  photo: ImageAsset;
+  order: number;
+  updatedAt: Timestamp | string;
 }
 
 export interface PersonProfileConsent {
@@ -321,6 +332,9 @@ export interface Cohort {
   classrooms: string[];
   cover?: ImageAsset;
   motto?: L10n;
+  youtubeUrl?: string;
+  youtubeId?: string;
+  videoTitle?: L10n;
   memberCount: number;
   published: boolean;
   createdAt: string;

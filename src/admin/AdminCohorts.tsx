@@ -15,6 +15,8 @@ import { estimateDocumentUtf8Bytes } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { normalizeClassroomTag, sortClassrooms } from '../lib/alumniUtils';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
+import { LiteYouTubePlayer } from '../components/common/LiteYouTubePlayer';
+import { extractStrictYouTubeId, isValidYouTubeId } from '../lib/songUtils';
 
 function sortCohortItems(items: Cohort[]): Cohort[] {
   return [...items].sort((a, b) => (b.number || 0) - (a.number || 0));
@@ -74,8 +76,18 @@ export const AdminCohorts: React.FC = () => {
   const [roomFeedback, setRoomFeedback] = useState<string | null>(null);
   const newRoomInputRef = useRef<HTMLInputElement>(null);
   const [cover, setCover] = useState<ImageAsset>({ url: '', alt: '' });
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [videoTitleTh, setVideoTitleTh] = useState('');
+  const [videoTitleEn, setVideoTitleEn] = useState('');
   const [memberCount, setMemberCount] = useState<number>(0);
   const [published, setPublished] = useState<boolean>(true);
+
+  const trimmedYoutubeUrl = youtubeUrl.trim();
+  const parsedYoutubeId = useMemo(
+    () => extractStrictYouTubeId(trimmedYoutubeUrl),
+    [trimmedYoutubeUrl]
+  );
+  const youtubeUrlError = Boolean(trimmedYoutubeUrl && !parsedYoutubeId);
 
   const fetchData = async (showSpinnerIfEmpty = true) => {
     setLoadError(null);
@@ -154,6 +166,9 @@ export const AdminCohorts: React.FC = () => {
     setNewRoomInput('');
     setRoomFeedback(null);
     setCover({ url: '', alt: '' });
+    setYoutubeUrl('');
+    setVideoTitleTh('');
+    setVideoTitleEn('');
     setMemberCount(0);
     setPublished(true);
     setIsModalOpen(true);
@@ -173,6 +188,14 @@ export const AdminCohorts: React.FC = () => {
     setNewRoomInput('');
     setRoomFeedback(null);
     setCover(item.cover?.url ? item.cover : { url: '', alt: '' });
+    setYoutubeUrl(
+      item.youtubeUrl ||
+        (isValidYouTubeId(item.youtubeId)
+          ? `https://www.youtube.com/watch?v=${item.youtubeId}`
+          : '')
+    );
+    setVideoTitleTh(item.videoTitle?.th || '');
+    setVideoTitleEn(item.videoTitle?.en || '');
     setMemberCount(item.memberCount || 0);
     setPublished(Boolean(item.published));
     setIsModalOpen(true);
@@ -259,6 +282,10 @@ export const AdminCohorts: React.FC = () => {
       setFormError('กรุณาระบุห้องเรียนในรุ่นอย่างน้อย 1 ห้อง');
       return;
     }
+    if (youtubeUrlError) {
+      setFormError('ลิงก์ YouTube สำหรับคลิปวิดีโอประจำรุ่นไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -272,6 +299,8 @@ export const AdminCohorts: React.FC = () => {
           : { th: nameTh.trim() },
         graduationYearTH: graduationYearTH.trim(),
         classrooms: finalClassrooms,
+        youtubeUrl: trimmedYoutubeUrl,
+        youtubeId: parsedYoutubeId || '',
         memberCount: Math.max(0, Math.floor(Number(memberCount) || 0)),
         published,
         createdAt: editingItem?.createdAt || nowISO,
@@ -283,6 +312,13 @@ export const AdminCohorts: React.FC = () => {
         cohortPayload.motto = mottoEn.trim()
           ? { th: cleanTh, en: mottoEn.trim() }
           : { th: cleanTh };
+      }
+
+      if (videoTitleTh.trim() || videoTitleEn.trim()) {
+        const cleanVideoTh = videoTitleTh.trim() || videoTitleEn.trim();
+        cohortPayload.videoTitle = videoTitleEn.trim()
+          ? { th: cleanVideoTh, en: videoTitleEn.trim() }
+          : { th: cleanVideoTh };
       }
 
       if (cover.url) {
@@ -436,14 +472,21 @@ export const AdminCohorts: React.FC = () => {
                         รุ่นที่ {item.number}
                       </td>
                       <td className="py-3 px-4 font-medium text-heading">
-                        <div>{item.name?.th}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{item.name?.th}</span>
+                          {isValidYouTubeId(item.youtubeId) && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-medium bg-brand-soft text-accent border border-gold-border/35 rounded-sm">
+                              วิดีโอ YouTube
+                            </span>
+                          )}
+                        </div>
                         {item.name?.en && (
                           <div className="text-[10px] text-text-muted mt-0.5">EN: {item.name.en}</div>
                         )}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <AdminEnStatusBadge
-                          translated={hasAnyEnTranslation(item.name?.en, item.motto?.en)}
+                          translated={hasAnyEnTranslation(item.name?.en, item.motto?.en, item.videoTitle?.en)}
                         />
                       </td>
                       <td className="py-3 px-4 tabular-numbers text-text">
@@ -597,7 +640,7 @@ export const AdminCohorts: React.FC = () => {
               <AdminLangTabs
                 value={editLang}
                 onChange={setEditLang}
-                enReady={hasAnyEnTranslation(nameEn, mottoEn)}
+                enReady={hasAnyEnTranslation(nameEn, mottoEn, videoTitleEn)}
               />
 
               <div className={editLang === 'th' ? 'space-y-4' : 'hidden'}>
@@ -625,6 +668,18 @@ export const AdminCohorts: React.FC = () => {
                     className="w-full input-underline"
                   />
                 </div>
+                <div>
+                  <label className="block font-semibold text-heading mb-1">
+                    ชื่อคลิปวิดีโอประจำรุ่น (ภาษาไทย — ไม่บังคับ)
+                  </label>
+                  <input
+                    type="text"
+                    value={videoTitleTh}
+                    onChange={(e) => setVideoTitleTh(e.target.value)}
+                    placeholder={`เช่น วิดีโอความทรงจำ รุ่นที่ ${number || 1}`}
+                    className="w-full input-underline"
+                  />
+                </div>
               </div>
 
               <div className={editLang === 'en' ? 'space-y-4' : 'hidden'}>
@@ -648,6 +703,18 @@ export const AdminCohorts: React.FC = () => {
                     type="text"
                     value={mottoEn}
                     onChange={(e) => setMottoEn(e.target.value)}
+                    className="w-full input-underline"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-heading mb-1">
+                    Cohort Video Title (English — Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={videoTitleEn}
+                    onChange={(e) => setVideoTitleEn(e.target.value)}
+                    placeholder={`e.g., Cohort ${number || 1} Commemorative Video`}
                     className="w-full input-underline"
                   />
                 </div>
@@ -741,6 +808,58 @@ export const AdminCohorts: React.FC = () => {
                   hideUrlTab
                   hideAltText
                 />
+              </div>
+
+              {/* Cohort YouTube Video */}
+              <div className="p-4 bg-surface border border-gold-border/25 rounded-sm space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block font-semibold text-heading">
+                    คลิปวิดีโอประจำรุ่น · ลิงก์ YouTube (ไม่บังคับ)
+                  </label>
+                  {trimmedYoutubeUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setYoutubeUrl('')}
+                      className="text-[11px] text-error hover:underline cursor-pointer"
+                    >
+                      ล้างลิงก์วิดีโอ
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  value={youtubeUrl}
+                  onChange={(e) => setYoutubeUrl(e.target.value)}
+                  placeholder="เช่น https://www.youtube.com/watch?v=... หรือ https://youtu.be/..."
+                  className="w-full input-underline font-mono text-xs"
+                />
+
+                <p className="text-[11px] text-text-muted">
+                  รองรับลิงก์ youtu.be, watch?v=, shorts, embed และ live หากระบุไว้ วิดีโอจะแสดงในหน้าทำเนียบรุ่นนี้ทันที
+                </p>
+
+                {youtubeUrlError && (
+                  <p className="text-xs text-error font-semibold">
+                    ลิงก์ YouTube ไม่ถูกต้อง กรุณาวางลิงก์วิดีโอ YouTube ที่สมบูรณ์
+                  </p>
+                )}
+
+                {parsedYoutubeId && (
+                  <div className="space-y-2 pt-2 border-t border-gold-border/15">
+                    <div className="text-[11px] text-success font-medium">
+                      ตรวจสอบรหัสวิดีโอสำเร็จ: <code className="font-mono">{parsedYoutubeId}</code>
+                    </div>
+                    <div className="max-w-md">
+                      <LiteYouTubePlayer
+                        youtubeId={parsedYoutubeId}
+                        title={videoTitleTh || `วิดีโอประจำรุ่นที่ ${number || 1}`}
+                        playAriaLabel="ทดสอบเล่นวิดีโอประจำรุ่น"
+                        openOnYoutubeLabel="เปิดดูบน YouTube"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Published Toggle */}

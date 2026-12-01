@@ -238,7 +238,8 @@ service cloud.firestore {
     // Cohorts (Alumni Directory)
     match /cohorts/{id} {
       allow read: if resource.data.published == true || isAdmin();
-      allow write: if isAdmin();
+      allow create, update: if isValidDocId(id) && isAdmin() && isValidCohortWrite();
+      allow delete: if isValidDocId(id) && isAdmin();
     }
 
     function isValidDocId(id) {
@@ -421,6 +422,32 @@ service cloud.firestore {
       return (val is string && val.size() >= 1 && val.size() <= 40) || val is timestamp;
     }
 
+    function isValidCohortWrite() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['number', 'name', 'graduationYearTH', 'classrooms', 'published'])
+        && data.keys().hasOnly([
+          'number', 'name', 'graduationYearTH', 'classrooms',
+          'cover', 'motto', 'youtubeUrl', 'youtubeId', 'videoTitle',
+          'memberCount', 'published', 'createdAt', 'updatedAt'
+        ])
+        && data.number is number && data.number >= 1
+        && isValidL10nRequiredThMap(data.name, 200)
+        && data.graduationYearTH is string && data.graduationYearTH.size() >= 1 && data.graduationYearTH.size() <= 10
+        && data.classrooms is list && data.classrooms.size() >= 1 && data.classrooms.size() <= 50 && data.classrooms[0] is string
+        && (!('cover' in data) || isValidAlumniPhotoAsset(data.cover))
+        && (!('motto' in data) || isValidL10nOptionalMap(data.motto, 500))
+        && (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() <= 500))
+        && (!('youtubeId' in data) || (
+          data.youtubeId is string &&
+          (data.youtubeId == '' || data.youtubeId.matches('^[A-Za-z0-9_-]{11}$'))
+        ))
+        && (!('videoTitle' in data) || isValidL10nOptionalMap(data.videoTitle, 300))
+        && (!('memberCount' in data) || (data.memberCount is number && data.memberCount >= 0))
+        && data.published is bool
+        && (!('createdAt' in data) || isValidTimestampOrIso(data.createdAt))
+        && (!('updatedAt' in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
     function isValidCareerEntryItem(entry) {
       return entry is map
         && entry.keys().hasAll(['id', 'fromYearTH', 'role', 'organization'])
@@ -441,12 +468,17 @@ service cloud.firestore {
     function isValidAchievementItem(ach) {
       return ach is map
         && ach.keys().hasAll(['id', 'title', 'yearTH'])
-        && ach.keys().hasOnly(['id', 'title', 'yearTH', 'level', 'note'])
+        && ach.keys().hasOnly(['id', 'title', 'yearTH', 'level', 'note', 'photoIds'])
         && ach.id is string && ach.id.size() >= 1 && ach.id.size() <= 64
         && isValidL10nRequiredThMap(ach.title, 300)
         && ach.yearTH is int && ach.yearTH >= 2400 && ach.yearTH <= 2700
         && (!('level' in ach) || ach.level in ['school', 'district', 'province', 'region', 'national', 'international'])
-        && (!('note' in ach) || isValidL10nOptionalMap(ach.note, 500));
+        && (!('note' in ach) || isValidL10nOptionalMap(ach.note, 500))
+        && (!('photoIds' in ach) || (
+          ach.photoIds is list &&
+          ach.photoIds.size() <= 5 &&
+          (ach.photoIds.size() == 0 || (ach.photoIds[0] is string && ach.photoIds[0].size() >= 1 && ach.photoIds[0].size() <= 128))
+        ));
     }
 
     function isValidL10nList(items, maxCount, maxLen) {
@@ -496,6 +528,17 @@ service cloud.firestore {
         && (!('updatedAt' in data) || isValidTimestampOrIso(data.updatedAt));
     }
 
+    function isValidPersonProfileMediaWrite(personId) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['personId', 'achievementId', 'photo', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['personId', 'achievementId', 'photo', 'order', 'updatedAt'])
+        && data.personId == personId
+        && data.achievementId is string && data.achievementId.size() >= 1 && data.achievementId.size() <= 64
+        && isValidAlumniPhotoAsset(data.photo)
+        && data.order is int && data.order >= 0 && data.order <= 10
+        && isValidTimestampOrIso(data.updatedAt);
+    }
+
     // Detailed Advisor / Personnel Profiles (PDPA consent gated)
     match /peopleProfiles/{personId} {
       allow read: if (
@@ -524,6 +567,24 @@ service cloud.firestore {
             existsAfter(/databases/$(database)/documents/peopleProfiles/$(personId))
           );
         allow delete: if isValidDocId(personId) && docId == 'consent' && isAdmin();
+      }
+
+      // Achievement photo attachments (up to 5 per achievement, PDPA-gated via parent profile)
+      match /media/{mediaId} {
+        allow read: if isAdmin() || (
+          exists(/databases/$(database)/documents/peopleProfiles/$(personId)) &&
+          get(/databases/$(database)/documents/peopleProfiles/$(personId)).data.published == true &&
+          get(/databases/$(database)/documents/peopleProfiles/$(personId)).data.consent.publishProfile == true
+        );
+        allow create, update: if isValidDocId(personId)
+          && isValidDocId(mediaId)
+          && isAdmin()
+          && isValidPersonProfileMediaWrite(personId)
+          && (
+            exists(/databases/$(database)/documents/peopleProfiles/$(personId)) ||
+            existsAfter(/databases/$(database)/documents/peopleProfiles/$(personId))
+          );
+        allow delete: if isValidDocId(personId) && isValidDocId(mediaId) && isAdmin();
       }
     }
   }

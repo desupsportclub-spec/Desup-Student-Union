@@ -713,6 +713,13 @@
     "profileNotFoundDesc": "ข้อมูลนี้อาจอยู่ระหว่างการตรวจสอบ ถูกลบ หรือเจ้าของข้อมูลถอนความยินยอมแล้ว",
     "phaseNoticeTitle": "แบบฟอร์มรับข้อมูลและคำร้องขอแก้ไขกำลังเปิดให้บริการเร็ว ๆ นี้",
     "phaseNoticeDesc": "ขณะนี้ระบบอยู่ระหว่างเปิดใช้งานส่วนทำเนียบรุ่นสาธารณะ ท่านสามารถติดต่อองค์การนักเรียนโดยตรงหากต้องการแจ้งปรับปรุงข้อมูล",
+    "videoSectionEyebrow": "COHORT ARCHIVE FILM",
+    "videoSectionEyebrowTh": "คลิปวิดีโอประจำรุ่น",
+    "videoSectionTitleDefault": "วิดีโอความทรงจำ รุ่นที่ {{number}}",
+    "videoSectionSubtitle": "ภาพเคลื่อนไหวและเรื่องราวความทรงจำของศิษย์เก่ารุ่นที่ {{number}}",
+    "playVideoAria": "เล่นคลิปวิดีโอประจำรุ่นที่ {{number}}",
+    "openOnYoutube": "เปิดดูบน YouTube",
+    "hasVideoBadge": "มีวิดีโอประจำรุ่น",
     "platforms": {
       "instagram": "Instagram",
       "facebook": "Facebook",
@@ -965,6 +972,11 @@
     "copyLink": "คัดลอกลิงก์",
     "linkCopied": "คัดลอกแล้ว",
     "printProfile": "พิมพ์ประวัติ",
-    "previewModeBanner": "โหมดตัวอย่างสำหรับผู้ดูแล (ยังไม่ได้เผยแพร่สาธารณะ หรือแสดงผลตัวอย่าง)"
+    "previewModeBanner": "โหมดตัวอย่างสำหรับผู้ดูแล (ยังไม่ได้เผยแพร่สาธารณะ หรือแสดงผลตัวอย่าง)",
+    "viewPhotoAria": "ดูภาพประกอบผลงาน: {{title}} (ภาพที่ {{index}})",
+    "photoCounter": "ภาพที่ {{current}} จาก {{total}}",
+    "prevPhoto": "ภาพก่อนหน้า",
+    "nextPhoto": "ภาพถัดไป",
+    "closeLightbox": "ปิดภาพขยาย"
   }
 }

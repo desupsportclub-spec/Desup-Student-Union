@@ -23,7 +23,13 @@ import {
   UserCircle,
   X,
 } from '@phosphor-icons/react';
-import { AlumniContactPlatform, PersonItem, PersonProfile, ProfileLevel } from '../../types';
+import {
+  AlumniContactPlatform,
+  ImageAsset,
+  PersonItem,
+  PersonProfile,
+  ProfileLevel,
+} from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { pick, pickL10n } from '../../lib/l10n';
 import { formatAcademicYear } from '../../lib/format';
@@ -119,6 +125,13 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [lightbox, setLightbox] = useState<{
+    title: string;
+    photos: ImageAsset[];
+    index: number;
+  } | null>(null);
+  const lightboxOpenRef = useRef(false);
+  lightboxOpenRef.current = Boolean(lightbox);
 
   // Scroll to top smoothly inside drawer when switching prev/next person
   useEffect(() => {
@@ -126,7 +139,45 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
       scrollBodyRef.current.scrollTop = 0;
     }
     setCopiedLink(false);
+    setLightbox(null);
   }, [person?.id]);
+
+  // Keyboard navigation & Escape handling for achievement photo lightbox
+  useEffect(() => {
+    if (!lightbox) return;
+    const prevOverflow = mode === 'page' ? document.body.style.overflow : null;
+    if (mode === 'page') {
+      document.body.style.overflow = 'hidden';
+    }
+
+    const handleLightboxKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setLightbox(null);
+      } else if (e.key === 'ArrowLeft' && lightbox.photos.length > 1) {
+        e.preventDefault();
+        setLightbox((prev) =>
+          prev
+            ? { ...prev, index: (prev.index - 1 + prev.photos.length) % prev.photos.length }
+            : null
+        );
+      } else if (e.key === 'ArrowRight' && lightbox.photos.length > 1) {
+        e.preventDefault();
+        setLightbox((prev) =>
+          prev ? { ...prev, index: (prev.index + 1) % prev.photos.length } : null
+        );
+      }
+    };
+
+    window.addEventListener('keydown', handleLightboxKey, true);
+    return () => {
+      window.removeEventListener('keydown', handleLightboxKey, true);
+      if (mode === 'page' && prevOverflow !== null) {
+        document.body.style.overflow = prevOverflow;
+      }
+    };
+  }, [lightbox, mode]);
 
   // Focus trap, body scroll lock, Escape, and focus restoration in Drawer mode
   useEffect(() => {
@@ -141,11 +192,12 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (lightboxOpenRef.current) return;
         e.preventDefault();
         onClose?.();
         return;
       }
-      if (e.key === 'Tab' && dialogRef.current) {
+      if (e.key === 'Tab' && !lightboxOpenRef.current && dialogRef.current) {
         const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])'
         );
@@ -524,6 +576,9 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
                 const yearStr = ach.yearTH
                   ? formatAcademicYear(String(ach.yearTH), lang)
                   : '';
+                const achPhotos = (ach.photos || [])
+                  .filter((p) => Boolean(p?.url))
+                  .slice(0, 5);
 
                 return (
                   <li
@@ -559,6 +614,35 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
                         <p className="text-xs text-text-muted leading-relaxed pt-0.5">
                           {noteRes.text}
                         </p>
+                      )}
+                      {achPhotos.length > 0 && (
+                        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-2.5">
+                          {achPhotos.map((photoItem, pIdx) => (
+                            <button
+                              key={`${ach.id || idx}-photo-${pIdx}`}
+                              type="button"
+                              onClick={() =>
+                                setLightbox({
+                                  title: titleRes.text,
+                                  photos: achPhotos,
+                                  index: pIdx,
+                                })
+                              }
+                              aria-label={t('personProfile.viewPhotoAria', {
+                                title: titleRes.text,
+                                index: pIdx + 1,
+                              })}
+                              className="group relative aspect-[4/3] rounded-sm overflow-hidden border border-gold-border/30 hover:border-gold bg-bg-alt transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                            >
+                              <OptimizedImage
+                                asset={photoItem}
+                                alt={photoItem.alt || `${titleRes.text} (${pIdx + 1})`}
+                                targetWidth={360}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            </button>
+                          ))}
+                        </div>
                       )}
                     </div>
                   </li>
@@ -718,23 +802,152 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     );
   };
 
+  const renderLightbox = () => {
+    if (!lightbox || lightbox.photos.length === 0) return null;
+    const activePhoto = lightbox.photos[lightbox.index] || lightbox.photos[0];
+    const hasMultiple = lightbox.photos.length > 1;
+
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={lightbox.title}
+        onClick={() => setLightbox(null)}
+        className="print-hide fixed inset-0 z-[80] bg-anchor-bg-deep/92 backdrop-blur-xs flex flex-col justify-between p-4 sm:p-6"
+      >
+        {/* Top bar */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4 text-brand-contrast"
+        >
+          <div className="min-w-0">
+            <p className="font-[family-name:var(--font-sarabun)] text-sm sm:text-base font-semibold truncate">
+              {lightbox.title}
+            </p>
+            <p className="text-xs text-brand-contrast/75 tabular-numbers">
+              {t('personProfile.photoCounter', {
+                current: lightbox.index + 1,
+                total: lightbox.photos.length,
+              })}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLightbox(null)}
+            aria-label={t('personProfile.closeLightbox')}
+            className="w-9 h-9 rounded-sm border border-gold-border/50 bg-surface/15 text-brand-contrast hover:border-gold hover:bg-surface/25 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <X size={18} weight="bold" />
+          </button>
+        </div>
+
+        {/* Main image & prev/next arrows */}
+        <div className="flex-1 min-h-0 max-w-5xl w-full mx-auto flex items-center justify-center gap-2 sm:gap-4 py-3">
+          {hasMultiple && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightbox((prev) =>
+                  prev
+                    ? { ...prev, index: (prev.index - 1 + prev.photos.length) % prev.photos.length }
+                    : null
+                );
+              }}
+              aria-label={t('personProfile.prevPhoto')}
+              className="w-10 h-10 rounded-sm border border-gold-border/45 bg-surface/20 text-brand-contrast hover:border-gold hover:bg-surface/35 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft size={18} weight="bold" />
+            </button>
+          )}
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-full max-w-full flex items-center justify-center overflow-hidden rounded-sm border border-gold-border/45 bg-surface shadow-2xl"
+          >
+            <OptimizedImage
+              asset={activePhoto}
+              alt={activePhoto.alt || lightbox.title}
+              targetWidth={1280}
+              priority
+              className="max-h-[74dvh] max-w-full w-auto h-auto object-contain"
+            />
+          </div>
+
+          {hasMultiple && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightbox((prev) =>
+                  prev ? { ...prev, index: (prev.index + 1) % prev.photos.length } : null
+                );
+              }}
+              aria-label={t('personProfile.nextPhoto')}
+              className="w-10 h-10 rounded-sm border border-gold-border/45 bg-surface/20 text-brand-contrast hover:border-gold hover:bg-surface/35 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowRight size={18} weight="bold" />
+            </button>
+          )}
+        </div>
+
+        {/* Bottom thumbnail strip */}
+        {hasMultiple && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-xl mx-auto flex items-center justify-center gap-2 overflow-x-auto pb-1"
+          >
+            {lightbox.photos.map((thumb, idx) => (
+              <button
+                key={`lb-thumb-${idx}`}
+                type="button"
+                onClick={() =>
+                  setLightbox((prev) => (prev ? { ...prev, index: idx } : null))
+                }
+                aria-label={t('personProfile.viewPhotoAria', {
+                  title: lightbox.title,
+                  index: idx + 1,
+                })}
+                className={`w-14 h-11 rounded-sm overflow-hidden border transition-all cursor-pointer shrink-0 ${
+                  idx === lightbox.index
+                    ? 'border-gold ring-2 ring-gold/60 opacity-100'
+                    : 'border-gold-border/40 opacity-65 hover:opacity-100'
+                }`}
+              >
+                <OptimizedImage
+                  asset={thumb}
+                  alt={thumb.alt || `${lightbox.title} (${idx + 1})`}
+                  targetWidth={200}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (mode === 'page') {
     return (
-      <div className="max-w-[880px] mx-auto px-4 sm:px-6 md:px-10 py-6 sm:py-10 space-y-6">
-        <nav aria-label="Breadcrumb" className="print-hide text-xs text-text-muted flex flex-wrap items-center gap-2">
-          <LocLink to={backToPath} className="hover:text-accent transition-colors">
-            {backLabel || t('personProfile.breadcrumbAdvisors')}
-          </LocLink>
-          {nameRes.text && (
-            <>
-              <span aria-hidden="true">/</span>
-              <span className="text-heading font-medium">{nameRes.text}</span>
-            </>
-          )}
-        </nav>
+      <>
+        <div className="max-w-[880px] mx-auto px-4 sm:px-6 md:px-10 py-6 sm:py-10 space-y-6">
+          <nav aria-label="Breadcrumb" className="print-hide text-xs text-text-muted flex flex-wrap items-center gap-2">
+            <LocLink to={backToPath} className="hover:text-accent transition-colors">
+              {backLabel || t('personProfile.breadcrumbAdvisors')}
+            </LocLink>
+            {nameRes.text && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span className="text-heading font-medium">{nameRes.text}</span>
+              </>
+            )}
+          </nav>
 
-        <ManuscriptBorder className="p-5 sm:p-8 md:p-10">{renderBody()}</ManuscriptBorder>
-      </div>
+          <ManuscriptBorder className="p-5 sm:p-8 md:p-10">{renderBody()}</ManuscriptBorder>
+        </div>
+        {renderLightbox()}
+      </>
     );
   }
 
@@ -752,58 +965,61 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     : { x: '100%' };
 
   return (
-    <div
-      className={`person-profile-drawer-shell fixed inset-0 ${zIndexClassName} flex justify-end items-end sm:items-stretch`}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={person ? headingId : undefined}
-      aria-label={person ? undefined : t('personProfile.drawerAria')}
-    >
-      {/* Backdrop */}
-      <motion.div
-        initial={prefersReduced ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: prefersReduced ? 0.12 : 0.25 }}
-        onClick={onClose}
-        className="person-profile-drawer-backdrop fixed inset-0 bg-anchor-bg-deep/75 backdrop-blur-xs"
-        aria-hidden="true"
-      />
-
-      {/* Drawer Sheet */}
-      <motion.div
-        ref={dialogRef}
-        initial={initialAnim}
-        animate={activeAnim}
-        exit={exitAnim}
-        transition={{
-          duration: prefersReduced ? 0.15 : 0.45,
-          ease: [0.22, 1, 0.36, 1],
-        }}
-        className="person-profile-drawer-sheet relative z-10 w-full sm:max-w-[560px] h-[100dvh] sm:h-full bg-surface drawer-double-gold-edge flex flex-col overflow-hidden"
+    <>
+      <div
+        className={`person-profile-drawer-shell fixed inset-0 ${zIndexClassName} flex justify-end items-end sm:items-stretch`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={person ? headingId : undefined}
+        aria-label={person ? undefined : t('personProfile.drawerAria')}
       >
-        {/* Top bar */}
-        <div className="print-hide flex items-center justify-between gap-3 px-5 sm:px-7 py-4 border-b border-gold-border/25 bg-surface/95 shrink-0">
-          <SectionEyebrow
-            enText={t('personProfile.eyebrowEn')}
-            thText={t('personProfile.eyebrowTh')}
-          />
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={onClose}
-            aria-label={t('personProfile.closeAria')}
-            className="w-9 h-9 rounded-sm border border-gold-border/35 bg-surface-elevated text-heading hover:border-gold hover:text-accent flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            <X size={17} weight="light" />
-          </button>
-        </div>
+        {/* Backdrop */}
+        <motion.div
+          initial={prefersReduced ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: prefersReduced ? 0.12 : 0.25 }}
+          onClick={onClose}
+          className="person-profile-drawer-backdrop fixed inset-0 bg-anchor-bg-deep/75 backdrop-blur-xs"
+          aria-hidden="true"
+        />
 
-        {/* Scrollable body */}
-        <div ref={scrollBodyRef} className="person-profile-drawer-body flex-1 overflow-y-auto px-5 sm:px-7 py-6">
-          {renderBody()}
-        </div>
-      </motion.div>
-    </div>
+        {/* Drawer Sheet */}
+        <motion.div
+          ref={dialogRef}
+          initial={initialAnim}
+          animate={activeAnim}
+          exit={exitAnim}
+          transition={{
+            duration: prefersReduced ? 0.15 : 0.45,
+            ease: [0.22, 1, 0.36, 1],
+          }}
+          className="person-profile-drawer-sheet relative z-10 w-full sm:max-w-[560px] h-[100dvh] sm:h-full bg-surface drawer-double-gold-edge flex flex-col overflow-hidden"
+        >
+          {/* Top bar */}
+          <div className="print-hide flex items-center justify-between gap-3 px-5 sm:px-7 py-4 border-b border-gold-border/25 bg-surface/95 shrink-0">
+            <SectionEyebrow
+              enText={t('personProfile.eyebrowEn')}
+              thText={t('personProfile.eyebrowTh')}
+            />
+            <button
+              ref={closeBtnRef}
+              type="button"
+              onClick={onClose}
+              aria-label={t('personProfile.closeAria')}
+              className="w-9 h-9 rounded-sm border border-gold-border/35 bg-surface-elevated text-heading hover:border-gold hover:text-accent flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <X size={17} weight="light" />
+            </button>
+          </div>
+
+          {/* Scrollable body */}
+          <div ref={scrollBodyRef} className="person-profile-drawer-body flex-1 overflow-y-auto px-5 sm:px-7 py-6">
+            {renderBody()}
+          </div>
+        </motion.div>
+      </div>
+      {renderLightbox()}
+    </>
   );
 };

@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MagnifyingGlass, X } from '@phosphor-icons/react';
+import { FilmSlate, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Alumni, Cohort } from '../../types';
 import {
@@ -29,11 +29,15 @@ import {
   OgeeFrame,
   CornerBracket,
   LotusDivider,
+  ManuscriptBorder,
 } from '../../components/common/Ornament';
 import { SeoHead } from '../../components/common/SeoHead';
 import { LocLink } from '../../components/common/LocLink';
 import { OptimizedImage } from '../../components/common/OptimizedImage';
+import { LiteYouTubePlayer } from '../../components/common/LiteYouTubePlayer';
+import { FallbackLangBadge } from '../../components/common/FallbackLangBadge';
 import { CountUpNumber } from '../../components/alumni/CountUpNumber';
+import { isValidYouTubeId } from '../../lib/songUtils';
 
 const ALUMNI_BATCH_SIZE = 60;
 type CohortLevelFilter = 'all' | 'm3' | 'm6';
@@ -248,6 +252,11 @@ export const AlumniCohort: React.FC = () => {
 
   const cohortName = cohort ? pick(cohort.name, lang) : { text: '', isFallback: false };
   const cohortMotto = cohort ? pick(cohort.motto, lang) : { text: '', isFallback: false };
+  const cohortVideoTitle = cohort?.videoTitle
+    ? pick(cohort.videoTitle, lang)
+    : { text: '', isFallback: false };
+  const cohortYoutubeId =
+    cohort && isValidYouTubeId(cohort.youtubeId) ? cohort.youtubeId.trim() : null;
   const gradYearDisplay = cohort ? formatAcademicYear(cohort.graduationYearTH, lang) : '';
   const effectiveMemberCount = alumniList.length > 0 ? alumniList.length : cohort?.memberCount || 0;
 
@@ -330,6 +339,50 @@ export const AlumniCohort: React.FC = () => {
             )}
           </header>
         )
+      )}
+
+      {/* Cohort Video Section (YouTube) */}
+      {cohort && cohortYoutubeId && (
+        <section aria-labelledby="cohort-video-heading" className="space-y-3">
+          <ManuscriptBorder className="p-4 sm:p-6 md:p-7 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-gold-border/20 pb-3.5">
+              <div className="space-y-1.5">
+                <SectionEyebrow
+                  enText={t('alumni.videoSectionEyebrow')}
+                  thText={t('alumni.videoSectionEyebrowTh')}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <FilmSlate size={20} weight="light" className="text-gold-text shrink-0" />
+                  <h2
+                    id="cohort-video-heading"
+                    className="font-serif text-lg sm:text-xl font-semibold text-heading"
+                  >
+                    {cohortVideoTitle.text ||
+                      t('alumni.videoSectionTitleDefault', { number: cohort.number })}
+                  </h2>
+                  <FallbackLangBadge
+                    show={Boolean(cohortVideoTitle.text && cohortVideoTitle.isFallback)}
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-text-muted">
+                {t('alumni.videoSectionSubtitle', { number: cohort.number })}
+              </p>
+            </div>
+
+            <div className="max-w-4xl mx-auto">
+              <LiteYouTubePlayer
+                youtubeId={cohortYoutubeId}
+                title={
+                  cohortVideoTitle.text ||
+                  t('alumni.videoSectionTitleDefault', { number: cohort.number })
+                }
+                playAriaLabel={t('alumni.playVideoAria', { number: cohort.number })}
+                openOnYoutubeLabel={t('alumni.openOnYoutube')}
+              />
+            </div>
+          </ManuscriptBorder>
+        </section>
       )}
 
       {/* Classroom Summary Blocks */}

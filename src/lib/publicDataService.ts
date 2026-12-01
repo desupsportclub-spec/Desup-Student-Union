@@ -14,7 +14,19 @@ import {
   getDocFromCache,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { NewsItem, BannerItem, EventItem, PersonItem, PersonProfile, DownloadItem, Cohort, Alumni, SongItem } from '../types';
+import {
+  NewsItem,
+  BannerItem,
+  EventItem,
+  PersonItem,
+  PersonProfile,
+  PersonProfileMedia,
+  ImageAsset,
+  DownloadItem,
+  Cohort,
+  Alumni,
+  SongItem,
+} from '../types';
 
 const CACHE_TTL_MS = 60_000; // 1 minute fresh window before background refresh
 
@@ -625,7 +637,7 @@ function buildCohortSignature(items: Cohort[]): string {
   return items
     .map(
       (c) =>
-        `${c.id ?? ''}:${c.number}:${c.graduationYearTH}:${c.memberCount}:${c.updatedAt ?? ''}`
+        `${c.id ?? ''}:${c.number}:${c.graduationYearTH}:${c.memberCount}:${c.youtubeId ?? ''}:${c.videoTitle?.th ?? ''}:${c.videoTitle?.en ?? ''}:${c.updatedAt ?? ''}`
     )
     .join('|');
 }
@@ -1007,6 +1019,43 @@ function sanitizePublicPersonProfile(raw: PersonProfile): PersonProfile | null {
   };
 }
 
+async function hydrateProfileAchievementMedia(
+  personId: string,
+  profile: PersonProfile | null,
+  fromCacheOnly = false
+): Promise<PersonProfile | null> {
+  if (!profile) return null;
+  const hasPhotoIds = profile.achievements.some(
+    (a) => Array.isArray(a.photoIds) && a.photoIds.length > 0
+  );
+  if (!hasPhotoIds) return profile;
+
+  try {
+    const mediaCol = collection(db, 'peopleProfiles', personId, 'media');
+    const snap = fromCacheOnly ? await getDocsFromCache(mediaCol) : await getDocs(mediaCol);
+    const mediaMap = new Map<string, ImageAsset>();
+    snap.forEach((d) => {
+      const m = d.data() as PersonProfileMedia;
+      if (m.photo?.url) {
+        mediaMap.set(d.id, m.photo);
+      }
+    });
+
+    return {
+      ...profile,
+      achievements: profile.achievements.map((ach) => {
+        const ids = Array.isArray(ach.photoIds) ? ach.photoIds : [];
+        const photos = ids
+          .map((id) => mediaMap.get(id))
+          .filter((img): img is ImageAsset => Boolean(img?.url));
+        return photos.length > 0 ? { ...ach, photos } : ach;
+      }),
+    };
+  } catch {
+    return profile;
+  }
+}
+
 function buildPersonProfileSignature(profile: PersonProfile | null): string {
   if (!profile) return 'null';
   const updatedStr =
@@ -1015,9 +1064,12 @@ function buildPersonProfileSignature(profile: PersonProfile | null): string {
       : profile.updatedAt && typeof (profile.updatedAt as { toMillis?: () => number }).toMillis === 'function'
       ? String((profile.updatedAt as { toMillis: () => number }).toMillis())
       : '';
+  const achMediaSig = profile.achievements
+    .map((a) => `${(a.photoIds || []).join(',')}:${a.photos?.length || 0}`)
+    .join(';');
   return `${profile.personId}:${profile.published ? 1 : 0}:${profile.consent?.publishContacts ? 1 : 0}:${
     profile.career.length
-  }:${profile.achievements.length}:${updatedStr}`;
+  }:${profile.achievements.length}:${achMediaSig}:${updatedStr}`;
 }
 
 /**
@@ -1071,12 +1123,13 @@ async function fetchFreshPersonProfile(
             personId: cachedDoc.id,
             ...cachedDoc.data(),
           } as PersonProfile);
+          const hydratedCached = await hydrateProfileAchievementMedia(personId, sanitized, true);
           personProfileCache.set(personId, {
-            data: sanitized,
-            signature: buildPersonProfileSignature(sanitized),
+            data: hydratedCached,
+            signature: buildPersonProfileSignature(hydratedCached),
             fetchedAt: 0,
           });
-          onUpdate(sanitized);
+          onUpdate(hydratedCached);
         }
       } catch {
         // Ignore IndexedDB cache miss
@@ -1084,12 +1137,13 @@ async function fetchFreshPersonProfile(
     }
 
     const snap = await getDoc(profileRef);
-    const fresh = snap.exists()
+    const sanitizedFresh = snap.exists()
       ? sanitizePublicPersonProfile({
           personId: snap.id,
           ...snap.data(),
         } as PersonProfile)
       : null;
+    const fresh = await hydrateProfileAchievementMedia(personId, sanitizedFresh, false);
 
     const sig = buildPersonProfileSignature(fresh);
     const prev = personProfileCache.get(personId);

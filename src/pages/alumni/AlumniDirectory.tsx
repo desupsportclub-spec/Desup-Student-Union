@@ -5,7 +5,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MagnifyingGlass, X } from '@phosphor-icons/react';
+import { FilmSlate, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Cohort } from '../../types';
 import { getCachedCohortsSync, loadPublishedCohorts } from '../../lib/publicDataService';
@@ -23,6 +23,7 @@ import { LocLink } from '../../components/common/LocLink';
 import { OptimizedImage } from '../../components/common/OptimizedImage';
 import { FallbackLangBadge } from '../../components/common/FallbackLangBadge';
 import { CountUpNumber } from '../../components/alumni/CountUpNumber';
+import { isValidYouTubeId } from '../../lib/songUtils';
 
 interface YearBucket {
   id: string;
@@ -303,6 +304,15 @@ export const AlumniDirectory: React.FC = () => {
                             </span>
                             <span aria-hidden="true" className="opacity-40">·</span>
                             <span>{featuredCohort.classrooms.join(' · ')}</span>
+                            {isValidYouTubeId(featuredCohort.youtubeId) && (
+                              <>
+                                <span aria-hidden="true" className="opacity-40">·</span>
+                                <span className="inline-flex items-center gap-1 text-gold-text font-medium">
+                                  <FilmSlate size={14} weight="light" />
+                                  <span>{t('alumni.hasVideoBadge')}</span>
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
 
@@ -387,14 +397,22 @@ export const AlumniDirectory: React.FC = () => {
                         )}
                       </div>
 
-                      <div className="relative z-10 pt-4 mt-4 border-t border-gold-border/15 flex items-center justify-between text-xs text-text-muted">
-                        <span>
-                          <strong className="font-serif text-sm text-heading">
-                            <CountUpNumber value={cohort.memberCount || 0} lang={lang} />
-                          </strong>{' '}
-                          {t('alumni.membersCountLabel', { count: cohort.memberCount || 0 }).replace(/[\d,]+\s*/, '')}
-                        </span>
-                        <span className="text-gold-text group-hover:translate-x-1 transition-transform">
+                      <div className="relative z-10 pt-4 mt-4 border-t border-gold-border/15 flex items-center justify-between gap-2 text-xs text-text-muted">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <span>
+                            <strong className="font-serif text-sm text-heading">
+                              <CountUpNumber value={cohort.memberCount || 0} lang={lang} />
+                            </strong>{' '}
+                            {t('alumni.membersCountLabel', { count: cohort.memberCount || 0 }).replace(/[\d,]+\s*/, '')}
+                          </span>
+                          {isValidYouTubeId(cohort.youtubeId) && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-gold-text font-medium">
+                              <FilmSlate size={13} weight="light" />
+                              <span>{t('alumni.hasVideoBadge')}</span>
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-gold-text group-hover:translate-x-1 transition-transform shrink-0">
                           {t('site.readMore')}
                         </span>
                       </div>

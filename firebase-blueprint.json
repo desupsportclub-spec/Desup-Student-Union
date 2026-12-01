@@ -149,6 +149,19 @@
         "updatedAt": { "type": "string", "maxLength": 40 }
       }
     },
+    "PersonProfileMedia": {
+      "title": "PersonProfileMedia",
+      "description": "High-clarity compressed photo attachment for an advisor achievement item, gated by parent profile publication and PDPA consent",
+      "type": "object",
+      "properties": {
+        "personId": { "type": "string", "maxLength": 128 },
+        "achievementId": { "type": "string", "maxLength": 64 },
+        "photo": { "type": "object" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["personId", "achievementId", "photo", "order", "updatedAt"]
+    },
     "Complaint": {
       "title": "Complaint",
       "description": "Student feedback, complaints, reports, and inquiries with tracking code",
@@ -257,6 +270,9 @@
         "classrooms": { "type": "array" },
         "cover": { "type": "object" },
         "motto": { "type": "object" },
+        "youtubeUrl": { "type": "string", "maxLength": 500 },
+        "youtubeId": { "type": "string", "maxLength": 11, "pattern": "^([A-Za-z0-9_-]{11})?$" },
+        "videoTitle": { "type": "object" },
         "memberCount": { "type": "number" },
         "published": { "type": "boolean" },
         "createdAt": { "type": "string" },
@@ -351,6 +367,7 @@
     "/people/{id}": { "schema": "Person", "description": "Council board, advisors, and presidents" },
     "/peopleProfiles/{personId}": { "schema": "PersonProfile", "description": "Detailed public advisor biography, career timeline, achievements, and PDPA-gated social contacts" },
     "/peopleProfiles/{personId}/private/consent": { "schema": "PersonProfileConsentPrivate", "description": "Private PDPA consent evidence notes readable and writable only by admins" },
+    "/peopleProfiles/{personId}/media/{mediaId}": { "schema": "PersonProfileMedia", "description": "Photo attachments for advisor achievements (up to 5 per achievement), gated by parent PDPA consent" },
     "/complaints/{trackingCode}": { "schema": "Complaint", "description": "Public complaint records indexed by tracking code" },
     "/complaints/{trackingCode}/private/contact": { "schema": { "$ref": "object" }, "description": "Private contact info for complaint, viewable only by admins" },
     "/complaints/{trackingCode}/private/attachments": { "schema": { "$ref": "object" }, "description": "Private uploaded photos for complaint, viewable only by admins" },

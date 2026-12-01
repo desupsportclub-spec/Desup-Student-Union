@@ -16,12 +16,16 @@ import {
 import {
   ArrowUp,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   Eye,
+  Images,
   Plus,
   Trash,
   ShieldCheck,
   Briefcase,
   Trophy,
+  X,
 } from '@phosphor-icons/react';
 import { db } from '../lib/firebase';
 import {
@@ -36,6 +40,7 @@ import {
   ProfileLevel,
   PersonProfile,
   PersonProfileConsentPrivate,
+  PersonProfileMedia,
   AlumniContacts,
   AlumniContactPlatform,
 } from '../types';
@@ -44,7 +49,7 @@ import { useSiteSettings } from '../context/SiteSettingsContext';
 import { resolveAdvisorGroup } from '../config/site';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
 import { getCachedPeopleSync, invalidatePublicDataCache } from '../lib/publicDataService';
-import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
+import { estimateDocumentUtf8Bytes, recompressDataUrl, uploadImage } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 import { computeUniqueCareerYears, resolveAdvisorType } from '../lib/personProfileUtils';
@@ -65,6 +70,13 @@ interface CareerFormItem {
   highlightsEn: string;
 }
 
+const MAX_ACHIEVEMENT_PHOTOS = 5;
+
+interface AchievementPhotoItem {
+  mediaId: string;
+  asset: ImageAsset;
+}
+
 interface AchievementFormItem {
   id: string;
   titleTh: string;
@@ -73,6 +85,7 @@ interface AchievementFormItem {
   level: ProfileLevel;
   noteTh: string;
   noteEn: string;
+  photos: AchievementPhotoItem[];
 }
 
 const ACHIEVEMENT_LEVEL_OPTIONS: { id: ProfileLevel; label: string }[] = [
@@ -143,15 +156,46 @@ function careerToFormItem(entry: CareerEntry): CareerFormItem {
   };
 }
 
-function achievementToFormItem(ach: Achievement): AchievementFormItem {
+function achievementToFormItem(
+  ach: Achievement,
+  mediaMap?: Map<string, PersonProfileMedia>
+): AchievementFormItem {
+  const achId = ach.id || createLocalEntryId('ach');
+  const photos: AchievementPhotoItem[] = [];
+  const seen = new Set<string>();
+
+  if (Array.isArray(ach.photoIds) && mediaMap) {
+    for (const mId of ach.photoIds) {
+      if (photos.length >= MAX_ACHIEVEMENT_PHOTOS) break;
+      const docItem = mediaMap.get(mId);
+      if (docItem?.photo?.url && !seen.has(mId)) {
+        seen.add(mId);
+        photos.push({ mediaId: mId, asset: docItem.photo });
+      }
+    }
+  }
+
+  if (photos.length === 0 && mediaMap) {
+    const matched = Array.from(mediaMap.values())
+      .filter((m) => m.achievementId === achId && Boolean(m.photo?.url) && Boolean(m.id))
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+    for (const m of matched.slice(0, MAX_ACHIEVEMENT_PHOTOS)) {
+      if (m.id && !seen.has(m.id)) {
+        seen.add(m.id);
+        photos.push({ mediaId: m.id, asset: m.photo });
+      }
+    }
+  }
+
   return {
-    id: ach.id || createLocalEntryId('ach'),
+    id: achId,
     titleTh: ach.title?.th || '',
     titleEn: ach.title?.en || '',
     yearTH: String(ach.yearTH || ''),
     level: ach.level || 'school',
     noteTh: ach.note?.th || '',
     noteEn: ach.note?.en || '',
+    photos,
   };
 }
 
@@ -220,7 +264,14 @@ export const AdminPeople: React.FC = () => {
 
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [uploadingAchState, setUploadingAchState] = useState<{
+    achId: string;
+    current: number;
+    total: number;
+  } | null>(null);
+  const [achPhotoErrors, setAchPhotoErrors] = useState<Record<string, string>>({});
   const profileFetchSeqRef = useRef(0);
+  const loadedMediaIdsRef = useRef<string[]>([]);
 
   const resetProfileDraft = () => {
     setProfileLoading(false);
@@ -247,6 +298,9 @@ export const AdminPeople: React.FC = () => {
     setNewSkillEn('');
     setContactsDraft({});
     setShowProfilePreview(false);
+    setUploadingAchState(null);
+    setAchPhotoErrors({});
+    loadedMediaIdsRef.current = [];
   };
 
   const fetchPeople = async (showSpinnerIfEmpty = true) => {
@@ -348,8 +402,20 @@ export const AdminPeople: React.FC = () => {
       void Promise.allSettled([
         getDoc(doc(db, 'peopleProfiles', item.id)),
         getDoc(doc(db, 'peopleProfiles', item.id, 'private', 'consent')),
-      ]).then(([profileRes, privateRes]) => {
+        getDocs(collection(db, 'peopleProfiles', item.id, 'media')),
+      ]).then(([profileRes, privateRes, mediaRes]) => {
         if (profileFetchSeqRef.current !== reqSeq) return;
+        const mediaMap = new Map<string, PersonProfileMedia>();
+        const loadedIds: string[] = [];
+        if (mediaRes.status === 'fulfilled') {
+          mediaRes.value.forEach((mDoc) => {
+            const mData = { id: mDoc.id, ...mDoc.data() } as PersonProfileMedia;
+            mediaMap.set(mDoc.id, mData);
+            loadedIds.push(mDoc.id);
+          });
+        }
+        loadedMediaIdsRef.current = loadedIds;
+
         if (profileRes.status === 'fulfilled' && profileRes.value.exists()) {
           const data = profileRes.value.data() as PersonProfile;
           setProfileExists(true);
@@ -369,7 +435,9 @@ export const AdminPeople: React.FC = () => {
             Array.isArray(data.career) ? data.career.map(careerToFormItem) : []
           );
           setAchievementsDraft(
-            Array.isArray(data.achievements) ? data.achievements.map(achievementToFormItem) : []
+            Array.isArray(data.achievements)
+              ? data.achievements.map((ach) => achievementToFormItem(ach, mediaMap))
+              : []
           );
           setAdviseOnDraft(Array.isArray(data.adviseOn) ? data.adviseOn : []);
           setSkillsDraft(Array.isArray(data.skills) ? data.skills : []);
@@ -465,7 +533,14 @@ export const AdminPeople: React.FC = () => {
       if (a.noteTh.trim().length > 500 || a.noteEn.trim().length > 500) {
         return { entries: [], error: `${idxLabel}: รายละเอียดเพิ่มเติมต้องไม่เกิน 500 ตัวอักษร` };
       }
+      if (a.photos.length > MAX_ACHIEVEMENT_PHOTOS) {
+        return {
+          entries: [],
+          error: `${idxLabel}: รูปภาพประกอบผลงานต้องไม่เกิน ${MAX_ACHIEVEMENT_PHOTOS} รูป`,
+        };
+      }
       const noteObj = buildL10nOptional(a.noteTh.slice(0, 500), a.noteEn.slice(0, 500));
+      const photoIds = a.photos.slice(0, MAX_ACHIEVEMENT_PHOTOS).map((p) => p.mediaId);
 
       entries.push({
         id: a.id || createLocalEntryId('ach'),
@@ -476,6 +551,7 @@ export const AdminPeople: React.FC = () => {
         yearTH: yearNum,
         level: a.level,
         ...(noteObj ? { note: noteObj } : {}),
+        ...(photoIds.length > 0 ? { photoIds } : {}),
       });
     }
     return { entries };
@@ -534,6 +610,12 @@ export const AdminPeople: React.FC = () => {
         yearTH: parseInt(a.yearTH.trim(), 10) || Number(academicYearTH) || 2569,
         level: a.level,
         note: buildL10nOptional(a.noteTh, a.noteEn),
+        ...(a.photos.length > 0
+          ? {
+              photoIds: a.photos.map((p) => p.mediaId),
+              photos: a.photos.map((p) => p.asset),
+            }
+          : {}),
       }));
 
     const sinceNum = sinceYearTH.trim() ? parseInt(sinceYearTH.trim(), 10) : undefined;
@@ -586,6 +668,10 @@ export const AdminPeople: React.FC = () => {
     if (!name.trim() || !position.trim()) return;
     if (profileLoading) {
       setFormError('กำลังโหลดข้อมูลประวัติเดิม กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
+      return;
+    }
+    if (uploadingAchState) {
+      setFormError('กำลังประมวลผลรูปภาพผลงาน กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
     setFormError(null);
@@ -823,12 +909,24 @@ export const AdminPeople: React.FC = () => {
     setPeople(optimisticList);
 
     try {
-      const batch = writeBatch(db);
+      const BATCH_LIMIT = 400;
+      let batch = writeBatch(db);
+      let opCount = 0;
+
+      const commitIfFull = async () => {
+        if (opCount >= BATCH_LIMIT) {
+          await batch.commit();
+          batch = writeBatch(db);
+          opCount = 0;
+        }
+      };
+
       const finalPersonDoc: PersonItem = {
         ...personDoc,
         order: updatedOrdersMap.get(id) || personDoc.order,
       };
       batch.set(doc(db, 'people', id), finalPersonDoc);
+      opCount += 1;
 
       sameRoleOthers.forEach((p, index) => {
         const expectedOrder = index + 1;
@@ -837,6 +935,7 @@ export const AdminPeople: React.FC = () => {
             order: expectedOrder,
             updatedAt: now,
           });
+          opCount += 1;
         }
       });
 
@@ -846,13 +945,61 @@ export const AdminPeople: React.FC = () => {
           personId: id,
           updatedAt: now,
         });
+        opCount += 1;
+
         batch.set(doc(db, 'peopleProfiles', id, 'private', 'consent'), {
           ...privateConsentPayload,
           updatedAt: now,
         });
+        opCount += 1;
+
+        // Keep track of active achievement media IDs so unused docs are deleted cleanly
+        const activeMediaIds = new Set<string>();
+        const mediaOps: Array<() => void> = [];
+
+        for (const ach of achievementsDraft) {
+          if (!ach.titleTh.trim()) continue;
+          const achId = ach.id || createLocalEntryId('ach');
+          ach.photos.slice(0, MAX_ACHIEVEMENT_PHOTOS).forEach((p, pIdx) => {
+            activeMediaIds.add(p.mediaId);
+            const cleanPhoto: ImageAsset = {
+              url: p.asset.url,
+              alt: (p.asset.alt || ach.titleTh.trim() || 'ภาพประกอบผลงาน').slice(0, 300),
+              ...(typeof p.asset.width === 'number' ? { width: p.asset.width } : {}),
+              ...(typeof p.asset.height === 'number' ? { height: p.asset.height } : {}),
+            };
+            const mediaDocPayload: Omit<PersonProfileMedia, 'id'> = {
+              personId: id,
+              achievementId: achId,
+              photo: cleanPhoto,
+              order: pIdx,
+              updatedAt: now,
+            };
+            mediaOps.push(() => {
+              batch.set(doc(db, 'peopleProfiles', id, 'media', p.mediaId), mediaDocPayload);
+              opCount += 1;
+            });
+          });
+        }
+
+        for (const oldMediaId of loadedMediaIdsRef.current) {
+          if (!activeMediaIds.has(oldMediaId)) {
+            mediaOps.push(() => {
+              batch.delete(doc(db, 'peopleProfiles', id, 'media', oldMediaId));
+              opCount += 1;
+            });
+          }
+        }
+
+        for (const runOp of mediaOps) {
+          await commitIfFull();
+          runOp();
+        }
       }
 
-      await batch.commit();
+      if (opCount > 0) {
+        await batch.commit();
+      }
 
       invalidatePublicDataCache('people');
       invalidatePublicDataCache('peopleProfiles', id);
@@ -893,7 +1040,33 @@ export const AdminPeople: React.FC = () => {
     const previousPeople = people;
     setPeople((prev) => prev.filter((p) => p.id !== id));
     try {
-      const batch = writeBatch(db);
+      let mediaIds: string[] = [];
+      try {
+        const mediaSnap = await getDocs(collection(db, 'peopleProfiles', id, 'media'));
+        mediaIds = mediaSnap.docs.map((d) => d.id);
+      } catch {
+        // Ignore if no media subcollection exists
+      }
+
+      const BATCH_LIMIT = 400;
+      let batch = writeBatch(db);
+      let opCount = 0;
+
+      for (const mId of mediaIds) {
+        if (opCount >= BATCH_LIMIT) {
+          await batch.commit();
+          batch = writeBatch(db);
+          opCount = 0;
+        }
+        batch.delete(doc(db, 'peopleProfiles', id, 'media', mId));
+        opCount += 1;
+      }
+
+      if (opCount >= BATCH_LIMIT - 3) {
+        await batch.commit();
+        batch = writeBatch(db);
+      }
+
       batch.delete(doc(db, 'people', id));
       batch.delete(doc(db, 'peopleProfiles', id));
       batch.delete(doc(db, 'peopleProfiles', id, 'private', 'consent'));
@@ -1138,6 +1311,7 @@ export const AdminPeople: React.FC = () => {
         level: 'school',
         noteTh: '',
         noteEn: '',
+        photos: [],
       },
       ...prev,
     ]);
@@ -1145,7 +1319,7 @@ export const AdminPeople: React.FC = () => {
 
   const handleUpdateAchievementField = (
     idx: number,
-    field: keyof AchievementFormItem,
+    field: keyof Omit<AchievementFormItem, 'photos'>,
     val: string
   ) => {
     setProfileTouched(true);
@@ -1157,6 +1331,107 @@ export const AdminPeople: React.FC = () => {
   const handleRemoveAchievement = (idx: number) => {
     setProfileTouched(true);
     setAchievementsDraft((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleAddAchievementPhotos = async (achId: string, fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const targetAch = achievementsDraft.find((a) => a.id === achId);
+    if (!targetAch) return;
+
+    const remaining = MAX_ACHIEVEMENT_PHOTOS - targetAch.photos.length;
+    if (remaining <= 0) {
+      setAchPhotoErrors((prev) => ({
+        ...prev,
+        [achId]: `เพิ่มรูปภาพได้สูงสุด ${MAX_ACHIEVEMENT_PHOTOS} รูปต่อ 1 ผลงาน`,
+      }));
+      return;
+    }
+
+    const allFiles = Array.from(fileList);
+    const filesToProcess = allFiles.slice(0, remaining);
+    const truncatedNotice =
+      allFiles.length > remaining
+        ? `เลือกได้สูงสุด ${MAX_ACHIEVEMENT_PHOTOS} รูปต่อ 1 ผลงาน (เพิ่มได้อีก ${remaining} รูป)`
+        : '';
+
+    setAchPhotoErrors((prev) => {
+      const next = { ...prev };
+      if (truncatedNotice) next[achId] = truncatedNotice;
+      else delete next[achId];
+      return next;
+    });
+
+    setUploadingAchState({ achId, current: 0, total: filesToProcess.length });
+    const addedPhotos: AchievementPhotoItem[] = [];
+    const altBase = (targetAch.titleTh.trim() || name.trim() || 'ภาพประกอบผลงาน').slice(0, 200);
+
+    try {
+      for (let i = 0; i < filesToProcess.length; i++) {
+        setUploadingAchState({ achId, current: i + 1, total: filesToProcess.length });
+        const file = filesToProcess[i];
+        const asset = await uploadImage(file, {
+          folder: 'achievement_photos',
+          maxDimension: 1200,
+          maxSizeMB: 0.22,
+          alt: altBase,
+        });
+        addedPhotos.push({
+          mediaId: createLocalEntryId('media'),
+          asset,
+        });
+      }
+
+      if (addedPhotos.length > 0) {
+        setProfileTouched(true);
+        setAchievementsDraft((prev) =>
+          prev.map((item) => {
+            if (item.id !== achId) return item;
+            const merged = [...item.photos, ...addedPhotos].slice(0, MAX_ACHIEVEMENT_PHOTOS);
+            return { ...item, photos: merged };
+          })
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'ไม่สามารถประมวลผลรูปภาพได้ กรุณาลองเลือกไฟล์ JPG, PNG หรือ WebP';
+      setAchPhotoErrors((prev) => ({ ...prev, [achId]: msg }));
+    } finally {
+      setUploadingAchState(null);
+    }
+  };
+
+  const handleMoveAchievementPhoto = (achId: string, photoIdx: number, dir: -1 | 1) => {
+    const nextIdx = photoIdx + dir;
+    setProfileTouched(true);
+    setAchievementsDraft((prev) =>
+      prev.map((item) => {
+        if (item.id !== achId) return item;
+        if (nextIdx < 0 || nextIdx >= item.photos.length) return item;
+        const copy = [...item.photos];
+        const [moved] = copy.splice(photoIdx, 1);
+        copy.splice(nextIdx, 0, moved);
+        return { ...item, photos: copy };
+      })
+    );
+  };
+
+  const handleRemoveAchievementPhoto = (achId: string, photoIdx: number) => {
+    setProfileTouched(true);
+    setAchPhotoErrors((prev) => {
+      if (!prev[achId]) return prev;
+      const next = { ...prev };
+      delete next[achId];
+      return next;
+    });
+    setAchievementsDraft((prev) =>
+      prev.map((item) =>
+        item.id === achId
+          ? { ...item, photos: item.photos.filter((_, i) => i !== photoIdx) }
+          : item
+      )
+    );
   };
 
   // Tag helpers
@@ -2385,31 +2660,142 @@ export const AdminPeople: React.FC = () => {
                                         className="w-full input-underline"
                                       />
                                     </div>
-                                    <div>
-                                      <label className="block text-[11px] font-medium text-heading mb-1">
-                                        Issuing Body / Note (English)
-                                      </label>
-                                      <input
-                                        type="text"
-                                        maxLength={500}
-                                        value={ach.noteEn}
-                                        onChange={(e) =>
-                                          handleUpdateAchievementField(
-                                            idx,
-                                            'noteEn',
-                                            e.target.value
-                                          )
-                                        }
-                                        className="w-full input-underline"
-                                      />
+                                      <div>
+                                        <label className="block text-[11px] font-medium text-heading mb-1">
+                                          Issuing Body / Note (English)
+                                        </label>
+                                        <input
+                                          type="text"
+                                          maxLength={500}
+                                          value={ach.noteEn}
+                                          onChange={(e) =>
+                                            handleUpdateAchievementField(
+                                              idx,
+                                              'noteEn',
+                                              e.target.value
+                                            )
+                                          }
+                                          className="w-full input-underline"
+                                        />
+                                      </div>
                                     </div>
+                                  )}
+
+                                  {/* Achievement Photos (up to 5 crisp photos) */}
+                                  <div className="pt-2.5 border-t border-gold-border/15 space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-heading">
+                                        <Images size={14} weight="light" className="text-gold-text" />
+                                        <span>
+                                          รูปภาพประกอบผลงาน ({ach.photos.length}/{MAX_ACHIEVEMENT_PHOTOS})
+                                        </span>
+                                      </div>
+
+                                      {ach.photos.length < MAX_ACHIEVEMENT_PHOTOS && (
+                                        <label
+                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 border border-gold-border/35 bg-surface rounded-sm text-[11px] font-medium text-heading transition-colors ${
+                                            uploadingAchState !== null
+                                              ? 'opacity-50 cursor-not-allowed'
+                                              : 'hover:border-gold hover:text-accent cursor-pointer'
+                                          }`}
+                                        >
+                                          <Plus size={12} weight="bold" />
+                                          <span>
+                                            {uploadingAchState?.achId === ach.id
+                                              ? `กำลังบีบอัด (${uploadingAchState.current}/${uploadingAchState.total})...`
+                                              : 'เพิ่มรูปภาพ'}
+                                          </span>
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            multiple
+                                            disabled={uploadingAchState !== null}
+                                            className="sr-only"
+                                            onChange={(e) => {
+                                              const files = e.target.files;
+                                              void handleAddAchievementPhotos(ach.id, files);
+                                              e.target.value = '';
+                                            }}
+                                          />
+                                        </label>
+                                      )}
+                                    </div>
+
+                                    <p className="text-[11px] text-text-muted">
+                                      เพิ่มได้สูงสุด 5 รูป ระบบบีบอัดความละเอียดคมชัด (สูงสุด 1200px) เพื่อไม่ให้ภาพแตก
+                                    </p>
+
+                                    {achPhotoErrors[ach.id] && (
+                                      <p className="text-[11px] text-error bg-error-bg/70 border border-error/25 px-2.5 py-1.5 rounded-sm">
+                                        {achPhotoErrors[ach.id]}
+                                      </p>
+                                    )}
+
+                                    {ach.photos.length > 0 && (
+                                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                                        {ach.photos.map((photoItem, pIdx) => (
+                                          <div
+                                            key={photoItem.mediaId}
+                                            className="relative group bg-surface border border-gold-border/25 rounded-sm overflow-hidden flex flex-col"
+                                          >
+                                            <div className="aspect-square bg-bg-alt overflow-hidden">
+                                              <img
+                                                src={photoItem.asset.url}
+                                                alt={photoItem.asset.alt || `รูปที่ ${pIdx + 1}`}
+                                                className="w-full h-full object-cover"
+                                              />
+                                            </div>
+                                            <div className="px-1.5 py-1 flex items-center justify-between gap-1 border-t border-gold-border/15 bg-surface text-[10px] text-text-muted">
+                                              <span className="truncate tabular-numbers">
+                                                {photoItem.asset.width && photoItem.asset.height
+                                                  ? `${photoItem.asset.width}×${photoItem.asset.height}`
+                                                  : `#${pIdx + 1}`}
+                                              </span>
+                                              <div className="flex items-center gap-0.5 shrink-0">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleMoveAchievementPhoto(ach.id, pIdx, -1)
+                                                  }
+                                                  disabled={pIdx === 0}
+                                                  aria-label="ย้ายรูปไปทางซ้าย"
+                                                  className="p-0.5 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-30 cursor-pointer"
+                                                >
+                                                  <ArrowLeft size={10} />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleMoveAchievementPhoto(ach.id, pIdx, 1)
+                                                  }
+                                                  disabled={pIdx === ach.photos.length - 1}
+                                                  aria-label="ย้ายรูปไปทางขวา"
+                                                  className="p-0.5 border border-gold-border/25 rounded-sm hover:border-gold disabled:opacity-30 cursor-pointer"
+                                                >
+                                                  <ArrowRight size={10} />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleRemoveAchievementPhoto(ach.id, pIdx)
+                                                  }
+                                                  aria-label="ลบรูปภาพ"
+                                                  className="p-0.5 text-error border border-error/25 rounded-sm hover:bg-error-bg cursor-pointer"
+                                                >
+                                                  <X size={10} weight="bold" />
+                                                </button>
+                                              </div>
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
 
                       {/* Section E: Tag Editors (AdviseOn & Skills) */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

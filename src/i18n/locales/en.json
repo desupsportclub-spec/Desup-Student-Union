@@ -714,6 +714,13 @@
     "profileNotFoundDesc": "This record may be awaiting review, removed, or withdrawn by its owner.",
     "phaseNoticeTitle": "Submission & Privacy Request Forms Opening Next",
     "phaseNoticeDesc": "Self-submission and edit/removal request forms will arrive in the next release. Please contact the Student Union for urgent updates.",
+    "videoSectionEyebrow": "COHORT ARCHIVE FILM",
+    "videoSectionEyebrowTh": "COHORT VIDEO",
+    "videoSectionTitleDefault": "Cohort {{number}} Commemorative Video",
+    "videoSectionSubtitle": "Archival video memories from Cohort {{number}}",
+    "playVideoAria": "Play Cohort {{number}} video",
+    "openOnYoutube": "Watch on YouTube",
+    "hasVideoBadge": "Cohort Video",
     "platforms": {
       "instagram": "Instagram",
       "facebook": "Facebook",
@@ -966,6 +973,11 @@
     "copyLink": "Copy Link",
     "linkCopied": "Copied",
     "printProfile": "Print Profile",
-    "previewModeBanner": "Admin Preview Mode (unpublished or draft visibility)"
+    "previewModeBanner": "Admin Preview Mode (unpublished or draft visibility)",
+    "viewPhotoAria": "View photo for {{title}} (image {{index}})",
+    "photoCounter": "Photo {{current}} of {{total}}",
+    "prevPhoto": "Previous photo",
+    "nextPhoto": "Next photo",
+    "closeLightbox": "Close photo viewer"
   }
 }
