@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { FilmSlate, MagnifyingGlass, X } from '@phosphor-icons/react';
@@ -62,6 +62,8 @@ export const AlumniCohort: React.FC = () => {
   const [alumniList, setAlumniList] = useState<Alumni[]>(cachedAlumni || []);
   const [loadingCohort, setLoadingCohort] = useState<boolean>(!cachedCohort);
   const [loadingAlumni, setLoadingAlumni] = useState<boolean>(!cachedAlumni);
+  const [cohortLoadError, setCohortLoadError] = useState<boolean>(false);
+  const [alumniLoadError, setAlumniLoadError] = useState<boolean>(false);
 
   const [selectedLevel, setSelectedLevel] = useState<CohortLevelFilter>('all');
   const [selectedRoom, setSelectedRoom] = useState<string>('all');
@@ -70,6 +72,14 @@ export const AlumniCohort: React.FC = () => {
 
   const rosterRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedLevel('all');
@@ -78,36 +88,63 @@ export const AlumniCohort: React.FC = () => {
     setVisibleCount(ALUMNI_BATCH_SIZE);
   }, [cohortId]);
 
+  const fetchCohortData = useCallback(
+    (forceRefresh = false) => {
+      if (!cohortId) return;
+      setCohortLoadError(false);
+      setAlumniLoadError(false);
+
+      const hasCachedCohort = !forceRefresh && Boolean(getCachedCohortsSync()?.some((c) => c.id === cohortId));
+      const hasCachedAlumni = !forceRefresh && Boolean(getCachedAlumniByCohortSync(cohortId));
+      setLoadingCohort(!hasCachedCohort);
+      setLoadingAlumni(!hasCachedAlumni);
+
+      loadCohortById(
+        cohortId,
+        (data) => {
+          if (!mountedRef.current) return;
+          setCohort(data);
+          setLoadingCohort(false);
+          setCohortLoadError(false);
+        },
+        forceRefresh
+      )
+        .catch((err) => {
+          console.warn('Could not load cohort:', err);
+          if (mountedRef.current && !hasCachedCohort) {
+            setCohortLoadError(true);
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current) setLoadingCohort(false);
+        });
+
+      loadPublishedAlumniByCohort(
+        cohortId,
+        (list) => {
+          if (!mountedRef.current) return;
+          setAlumniList(list);
+          setLoadingAlumni(false);
+          setAlumniLoadError(false);
+        },
+        forceRefresh
+      )
+        .catch((err) => {
+          console.warn('Could not load alumni list:', err);
+          if (mountedRef.current && !hasCachedAlumni) {
+            setAlumniLoadError(true);
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current) setLoadingAlumni(false);
+        });
+    },
+    [cohortId]
+  );
+
   useEffect(() => {
-    if (!cohortId) return;
-    let active = true;
-    setLoadingCohort(!getCachedCohortsSync()?.some((c) => c.id === cohortId));
-    setLoadingAlumni(!getCachedAlumniByCohortSync(cohortId));
-
-    loadCohortById(cohortId, (data) => {
-      if (!active) return;
-      setCohort(data);
-      setLoadingCohort(false);
-    })
-      .catch((err) => console.warn('Could not load cohort:', err))
-      .finally(() => {
-        if (active) setLoadingCohort(false);
-      });
-
-    loadPublishedAlumniByCohort(cohortId, (list) => {
-      if (!active) return;
-      setAlumniList(list);
-      setLoadingAlumni(false);
-    })
-      .catch((err) => console.warn('Could not load alumni list:', err))
-      .finally(() => {
-        if (active) setLoadingAlumni(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [cohortId]);
+    fetchCohortData(false);
+  }, [fetchCohortData]);
 
   const rooms = useMemo(() => {
     const base = cohort?.classrooms || [];
@@ -227,6 +264,39 @@ export const AlumniCohort: React.FC = () => {
   }
 
   if (!loadingCohort && !cohort) {
+    if (cohortLoadError) {
+      return (
+        <div className="max-w-[900px] mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
+          <SeoHead
+            titleKey="site.loadErrorTitle"
+            descriptionKey="site.loadErrorDesc"
+            noIndex
+          />
+          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-heading">
+            {t('site.loadErrorTitle')}
+          </h1>
+          <p className="text-xs sm:text-sm text-text-muted max-w-md mx-auto">
+            {t('site.loadErrorDesc')}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => fetchCohortData(true)}
+              className="px-5 py-2.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              {t('site.retryBtn')}
+            </button>
+            <LocLink
+              to="/alumni"
+              className="inline-block px-5 py-2.5 border border-gold text-heading text-xs font-medium rounded-sm hover:bg-brand-soft transition-colors"
+            >
+              {t('alumni.backToDirectory')}
+            </LocLink>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="max-w-[900px] mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
         <SeoHead
@@ -759,6 +829,18 @@ export const AlumniCohort: React.FC = () => {
               </div>
             )}
           </>
+        ) : alumniLoadError && alumniList.length === 0 ? (
+          <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+            <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+            <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+            <button
+              type="button"
+              onClick={() => fetchCohortData(true)}
+              className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              {t('site.retryBtn')}
+            </button>
+          </div>
         ) : (
           <div className="p-12 text-center border border-dashed border-gold-border/35 rounded-sm bg-surface/60 space-y-3">
             <p className="font-serif text-lg text-heading">{t('alumni.emptyMembersTitle')}</p>

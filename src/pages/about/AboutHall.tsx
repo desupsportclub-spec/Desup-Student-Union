@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence } from 'motion/react';
 import { UserCircle } from '@phosphor-icons/react';
@@ -41,6 +41,7 @@ export const AboutHall: React.FC = () => {
   const initialPeople = getCachedPeopleSync();
   const [allPeople, setAllPeople] = useState<PersonItem[]>(initialPeople || []);
   const [loading, setLoading] = useState(!initialPeople);
+  const [loadError, setLoadError] = useState(false);
 
   const [archiveYearFilter, setArchiveYearFilter] = useState<string>('all');
   const [archiveGroupFilter, setArchiveGroupFilter] = useState<ArchiveGroupFilter>('all');
@@ -50,24 +51,40 @@ export const AboutHall: React.FC = () => {
   const [activeProfile, setActiveProfile] = useState<PersonProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let active = true;
-    loadPeopleList((list) => {
-      if (!active) return;
-      setAllPeople(list);
-      setLoading(false);
-    })
-      .catch((err) => {
-        console.warn('Could not load hall directory:', err);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
+
+  const fetchHallPeople = useCallback((forceRefresh = false) => {
+    setLoadError(false);
+    if (!getCachedPeopleSync() || forceRefresh) {
+      setLoading(true);
+    }
+    loadPeopleList((list) => {
+      if (!mountedRef.current) return;
+      setAllPeople(list);
+      setLoading(false);
+      setLoadError(false);
+    }, forceRefresh)
+      .catch((err) => {
+        console.warn('Could not load hall directory:', err);
+        if (mountedRef.current && !getCachedPeopleSync()) {
+          setLoadError(true);
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    fetchHallPeople(false);
+  }, [fetchHallPeople]);
 
   useEffect(() => {
     if (!activeAdvisorId) {
@@ -300,6 +317,18 @@ export const AboutHall: React.FC = () => {
               );
             })}
           </div>
+        </div>
+      ) : loadError && allPeople.length === 0 ? (
+        <div className="max-w-[1000px] mx-auto p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+          <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <button
+            type="button"
+            onClick={() => fetchHallPeople(true)}
+            className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            {t('site.retryBtn')}
+          </button>
         </div>
       ) : (
         <div className="max-w-[1000px] mx-auto p-16 text-center border border-dashed border-gold-border/30 rounded-sm bg-surface/60 space-y-2">

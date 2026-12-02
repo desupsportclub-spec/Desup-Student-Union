@@ -68,6 +68,8 @@ export interface PersonProfileDrawerProps {
   nextItem?: PersonDrawerNeighbor | null;
   onSelectPerson?: (personId: string) => void;
   onClose?: () => void;
+  loadError?: boolean;
+  onRetry?: () => void;
   restoreFocusEl?: HTMLElement | null;
   zIndexClassName?: string;
 }
@@ -112,6 +114,8 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
   nextItem,
   onSelectPerson,
   onClose,
+  loadError = false,
+  onRetry,
   restoreFocusEl,
   zIndexClassName = 'z-50',
 }) => {
@@ -249,7 +253,7 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
 
   const galleryPhotos = useMemo(() => {
     if (!profile?.galleryPhotos || profile.galleryPhotos.length === 0) return [];
-    return profile.galleryPhotos.filter((p) => Boolean(p?.url)).slice(0, 7);
+    return profile.galleryPhotos.filter((p) => Boolean(p?.url)).slice(0, 8);
   }, [profile?.galleryPhotos]);
 
   const adviseOnItems = useMemo(() => {
@@ -344,6 +348,46 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     }
 
     if (!person) {
+      if (loadError) {
+        return (
+          <div className="py-12 text-center space-y-4">
+            <h2 className="font-[family-name:var(--font-sarabun)] text-xl font-bold text-heading">
+              {t('site.loadErrorTitle')}
+            </h2>
+            <p className="text-xs sm:text-sm text-text-muted max-w-md mx-auto">
+              {t('site.loadErrorDesc')}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="px-5 py-2.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+                >
+                  {t('site.retryBtn')}
+                </button>
+              )}
+              {mode === 'page' ? (
+                <LocLink
+                  to={backToPath}
+                  className="inline-block px-5 py-2.5 border border-gold text-xs font-medium text-heading rounded-sm hover:bg-brand-soft transition-colors"
+                >
+                  {backLabel || t('personProfile.backToAdvisors')}
+                </LocLink>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-5 py-2.5 border border-gold text-xs font-medium text-heading rounded-sm hover:bg-brand-soft transition-colors cursor-pointer"
+                >
+                  {t('site.close')}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="py-12 text-center space-y-4">
           <h2 className="font-[family-name:var(--font-sarabun)] text-xl font-bold text-heading">
@@ -567,27 +611,53 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
                         className="print-hide absolute -left-[22px] sm:-left-[26px] top-1.5 w-2.5 h-2.5 rounded-full bg-surface border-2 border-gold"
                       />
 
-                      <div className="space-y-1">
-                        <span className="text-[11px] uppercase tracking-wider font-semibold text-gold-text tabular-numbers">
-                          {rangeStr}
-                        </span>
-                        <h3 className="font-[family-name:var(--font-sarabun)] text-base font-bold text-heading">
-                          {roleRes.text}
-                        </h3>
-                        {orgRes.text && (
-                          <p className="text-xs text-accent font-medium">{orgRes.text}</p>
-                        )}
-                        {descRes.text && (
-                          <p className="text-xs sm:text-sm text-text/85 leading-relaxed pt-1">
-                            {descRes.text}
-                          </p>
-                        )}
-                        {highlights.length > 0 && (
-                          <ul className="pt-1.5 space-y-1 text-xs text-text-muted list-disc pl-4">
-                            {highlights.map((hl, hIdx) => (
-                              <li key={hIdx}>{hl}</li>
-                            ))}
-                          </ul>
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <span className="text-[11px] uppercase tracking-wider font-semibold text-gold-text tabular-numbers">
+                            {rangeStr}
+                          </span>
+                          <h3 className="font-[family-name:var(--font-sarabun)] text-base font-bold text-heading">
+                            {roleRes.text}
+                          </h3>
+                          {orgRes.text && (
+                            <p className="text-xs text-accent font-medium">{orgRes.text}</p>
+                          )}
+                          {descRes.text && (
+                            <p className="text-xs sm:text-sm text-text/85 leading-relaxed pt-1">
+                              {descRes.text}
+                            </p>
+                          )}
+                          {highlights.length > 0 && (
+                            <ul className="pt-1.5 space-y-1 text-xs text-text-muted list-disc pl-4">
+                              {highlights.map((hl, hIdx) => (
+                                <li key={hIdx}>{hl}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+
+                        {entry.photo?.url && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightbox({
+                                title: roleRes.text || t('personProfile.sections.career'),
+                                photos: [entry.photo!],
+                                index: 0,
+                              })
+                            }
+                            aria-label={t('personProfile.viewCareerPhotoAria', {
+                              title: roleRes.text || t('personProfile.sections.career'),
+                            })}
+                            className="group relative w-28 h-20 sm:w-24 sm:h-[72px] shrink-0 rounded-sm overflow-hidden border border-gold-border/30 hover:border-gold bg-bg-alt transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                          >
+                            <OptimizedImage
+                              asset={entry.photo}
+                              alt={entry.photo.alt || roleRes.text}
+                              targetWidth={280}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          </button>
                         )}
                       </div>
                     </motion.li>

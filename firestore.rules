@@ -451,7 +451,7 @@ service cloud.firestore {
     function isValidCareerEntryItem(entry) {
       return entry is map
         && entry.keys().hasAll(['id', 'fromYearTH', 'role', 'organization'])
-        && entry.keys().hasOnly(['id', 'fromYearTH', 'toYearTH', 'role', 'organization', 'description', 'highlights'])
+        && entry.keys().hasOnly(['id', 'fromYearTH', 'toYearTH', 'role', 'organization', 'description', 'highlights', 'photoMediaId'])
         && entry.id is string && entry.id.size() >= 1 && entry.id.size() <= 64
         && entry.fromYearTH is int && entry.fromYearTH >= 2400 && entry.fromYearTH <= 2700
         && (!('toYearTH' in entry) || (entry.toYearTH is int && entry.toYearTH >= entry.fromYearTH && entry.toYearTH <= 2700))
@@ -462,7 +462,8 @@ service cloud.firestore {
           entry.highlights is list &&
           entry.highlights.size() <= 15 &&
           (entry.highlights.size() == 0 || isValidL10nRequiredThMap(entry.highlights[0], 300))
-        ));
+        ))
+        && (!('photoMediaId' in entry) || (entry.photoMediaId is string && entry.photoMediaId.size() >= 1 && entry.photoMediaId.size() <= 128));
     }
 
     function isValidAchievementItem(ach) {
@@ -500,7 +501,7 @@ service cloud.firestore {
         && (!('sinceYearTH' in data) || (data.sinceYearTH is int && data.sinceYearTH >= 2400 && data.sinceYearTH <= 2700))
         && (!('galleryPhotoIds' in data) || (
           data.galleryPhotoIds is list &&
-          data.galleryPhotoIds.size() <= 7 &&
+          data.galleryPhotoIds.size() <= 8 &&
           (data.galleryPhotoIds.size() == 0 || (data.galleryPhotoIds[0] is string && data.galleryPhotoIds[0].size() >= 1 && data.galleryPhotoIds[0].size() <= 128))
         ))
         && data.career is list && data.career.size() <= 40
@@ -532,9 +533,10 @@ service cloud.firestore {
     function isValidPersonProfileMediaWrite(personId) {
       let data = request.resource.data;
       return data.keys().hasAll(['personId', 'photo', 'order', 'updatedAt'])
-        && data.keys().hasOnly(['personId', 'achievementId', 'photo', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['personId', 'achievementId', 'careerId', 'photo', 'order', 'updatedAt'])
         && data.personId == personId
         && (!('achievementId' in data) || (data.achievementId is string && data.achievementId.size() >= 1 && data.achievementId.size() <= 64))
+        && (!('careerId' in data) || (data.careerId is string && data.careerId.size() >= 1 && data.careerId.size() <= 64))
         && isValidAlumniPhotoAsset(data.photo)
         && data.order is int && data.order >= 0 && data.order <= 100
         && isValidTimestampOrIso(data.updatedAt);
@@ -570,7 +572,7 @@ service cloud.firestore {
         allow delete: if isValidDocId(personId) && docId == 'consent' && isAdmin();
       }
 
-      // Profile gallery photo attachments (up to 7 bio gallery photos + 1 photo per achievement, PDPA-gated via parent profile)
+      // Profile gallery photo attachments (up to 8 bio gallery photos + 1 photo per career entry & achievement, PDPA-gated via parent profile)
       match /media/{mediaId} {
         allow read: if isAdmin() || (
           exists(/databases/$(database)/documents/peopleProfiles/$(personId)) &&

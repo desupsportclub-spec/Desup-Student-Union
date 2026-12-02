@@ -37,13 +37,16 @@ export const AdvisorProfileRoute: React.FC = () => {
 
   const initialPeople = outletCtx?.advisors || getCachedPeopleSync()?.filter((p) => p.role === 'advisor') || [];
   const initialPerson = initialPeople.find((p) => p.id === personId) || null;
-  const initialProfile = getCachedPersonProfileSync(personId) ?? null;
+  const cachedProfileInit = getCachedPersonProfileSync(personId);
 
   const [peopleList, setPeopleList] = useState<PersonItem[]>(initialPeople);
   const [person, setPerson] = useState<PersonItem | null>(initialPerson);
-  const [profile, setProfile] = useState<PersonProfile | null>(initialProfile);
+  const [profile, setProfile] = useState<PersonProfile | null>(cachedProfileInit ?? null);
   const [peopleLoading, setPeopleLoading] = useState<boolean>(!initialPerson && initialPeople.length === 0);
-  const [profileLoading, setProfileLoading] = useState<boolean>(initialProfile === undefined);
+  const [profileLoading, setProfileLoading] = useState<boolean>(cachedProfileInit === undefined);
+  const [peopleError, setPeopleError] = useState(false);
+  const [profileError, setProfileError] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (outletCtx?.advisors && outletCtx.advisors.length > 0) {
@@ -51,24 +54,33 @@ export const AdvisorProfileRoute: React.FC = () => {
       const hit = outletCtx.advisors.find((p) => p.id === personId) || null;
       setPerson(hit);
       setPeopleLoading(false);
+      setPeopleError(false);
       return;
     }
 
     let active = true;
-    if (!initialPerson) {
+    setPeopleError(false);
+    if (!initialPerson || retryToken > 0) {
       setPeopleLoading(true);
     }
-    loadPeopleList((list) => {
-      if (!active) return;
-      const advisorsOnly = list
-        .filter((p) => p.role === 'advisor')
-        .sort((a, b) => (a.order || 999) - (b.order || 999));
-      setPeopleList(advisorsOnly);
-      setPerson(advisorsOnly.find((p) => p.id === personId) || null);
-      setPeopleLoading(false);
-    })
+    loadPeopleList(
+      (list) => {
+        if (!active) return;
+        const advisorsOnly = list
+          .filter((p) => p.role === 'advisor')
+          .sort((a, b) => (a.order || 999) - (b.order || 999));
+        setPeopleList(advisorsOnly);
+        setPerson(advisorsOnly.find((p) => p.id === personId) || null);
+        setPeopleLoading(false);
+        setPeopleError(false);
+      },
+      retryToken > 0
+    )
       .catch((err) => {
         console.warn('Could not load advisor details:', err);
+        if (active && !initialPerson) {
+          setPeopleError(true);
+        }
       })
       .finally(() => {
         if (active) setPeopleLoading(false);
@@ -77,27 +89,36 @@ export const AdvisorProfileRoute: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [personId, outletCtx?.advisors]);
+  }, [personId, outletCtx?.advisors, retryToken]);
 
   useEffect(() => {
     if (!personId) return;
     let active = true;
+    setProfileError(false);
 
     const cached = getCachedPersonProfileSync(personId);
-    if (cached !== undefined) {
+    if (cached !== undefined && retryToken === 0) {
       setProfile(cached);
       setProfileLoading(false);
     } else {
       setProfileLoading(true);
     }
 
-    loadPersonProfile(personId, (data) => {
-      if (!active) return;
-      setProfile(data);
-      setProfileLoading(false);
-    })
+    loadPersonProfile(
+      personId,
+      (data) => {
+        if (!active) return;
+        setProfile(data);
+        setProfileLoading(false);
+        setProfileError(false);
+      },
+      retryToken > 0
+    )
       .catch((err) => {
         console.warn('Could not load advisor profile:', err);
+        if (active && getCachedPersonProfileSync(personId) === undefined) {
+          setProfileError(true);
+        }
       })
       .finally(() => {
         if (active) setProfileLoading(false);
@@ -106,9 +127,11 @@ export const AdvisorProfileRoute: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [personId]);
+  }, [personId, retryToken]);
 
   const loading = peopleLoading || profileLoading;
+  const loadError = (!person && peopleError) || (!profile && profileError);
+  const handleRetry = () => setRetryToken((prev) => prev + 1);
 
   const advisorType = person ? resolveAdvisorType(person) : null;
 
@@ -173,6 +196,8 @@ export const AdvisorProfileRoute: React.FC = () => {
             nextItem={nextItem}
             onSelectPerson={handleSelectPerson}
             onClose={handleClose}
+            loadError={loadError}
+            onRetry={handleRetry}
             restoreFocusEl={outletCtx?.lastTriggerRef?.current || null}
           />
         </AnimatePresence>
@@ -188,6 +213,8 @@ export const AdvisorProfileRoute: React.FC = () => {
           prevItem={prevItem}
           nextItem={nextItem}
           onSelectPerson={handleSelectPerson}
+          loadError={loadError}
+          onRetry={handleRetry}
         />
       )}
     </>

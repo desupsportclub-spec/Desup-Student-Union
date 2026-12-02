@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { doc, getDoc, getDocFromCache, onSnapshot } from 'firebase/firestore';
-import { db, testConnection } from '../lib/firebase';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { doc, getDoc, getDocFromCache, getDocFromServer, onSnapshot } from 'firebase/firestore';
+import { db, testConnection, withFirestoreRetry } from '../lib/firebase';
 import { RELATED_SYSTEM_LINKS, SITE_CONFIG } from '../config/site';
 import { ComplaintStatsSummary, ServiceLink, SiteContactInfo } from '../types';
 
@@ -151,9 +151,14 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   }, []);
 
+  const retryTimerRef = useRef<number | null>(null);
+
   const refreshSettings = useCallback(async () => {
+    const settingsRef = doc(db, 'settings', 'site');
     try {
-      const snap = await getDoc(doc(db, 'settings', 'site'));
+      const snap = await withFirestoreRetry((preferServer) =>
+        preferServer ? getDocFromServer(settingsRef) : getDoc(settingsRef)
+      );
       if (snap.exists()) {
         applyDocData(snap.data());
       }
@@ -165,13 +170,14 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [applyDocData]);
 
   useEffect(() => {
+    let mounted = true;
     void testConnection();
     const settingsRef = doc(db, 'settings', 'site');
 
     // โหลดข้อมูลเริ่มต้นจากแคช IndexedDB เพื่อแสดงผลทันทีโดยไม่ต้องรอเครือข่าย
     getDocFromCache(settingsRef)
       .then((snap) => {
-        if (snap.exists()) {
+        if (mounted && snap.exists()) {
           applyDocData(snap.data());
           setLoading(false);
         }
@@ -181,19 +187,33 @@ export const SiteSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const unsub = onSnapshot(
       settingsRef,
       (snap) => {
+        if (!mounted) return;
         if (snap.exists()) {
           applyDocData(snap.data());
+          setLoading(false);
+        } else if (!snap.metadata.fromCache) {
+          setLoading(false);
         }
-        setLoading(false);
       },
       (err) => {
         console.warn('Site settings listener error:', err);
-        setLoading(false);
+        if (!mounted) return;
+        // Fallback to explicit resilient fetch rather than permanently sticking to defaults
+        void refreshSettings();
+        retryTimerRef.current = window.setTimeout(() => {
+          if (mounted) void refreshSettings();
+        }, 2500);
       }
     );
 
-    return () => unsub();
-  }, [applyDocData]);
+    return () => {
+      mounted = false;
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+      }
+      unsub();
+    };
+  }, [applyDocData, refreshSettings]);
 
   return (
     <SiteSettingsContext.Provider

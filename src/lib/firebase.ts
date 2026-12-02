@@ -10,6 +10,7 @@ import {
   getFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  memoryLocalCache,
   doc,
   getDocFromServer,
   type Firestore
@@ -20,7 +21,8 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Must use firestoreDatabaseId from configuration
-// Enable IndexedDB persistent local cache for fast repeat loads & offline resilience
+// Enable IndexedDB persistent local cache for fast repeat loads & offline resilience,
+// falling back cleanly to explicit memoryLocalCache when IndexedDB is unavailable (e.g. private browsing).
 let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(
@@ -39,6 +41,7 @@ try {
       app,
       {
         experimentalAutoDetectLongPolling: true,
+        localCache: memoryLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -52,17 +55,63 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export function isTransientFirestoreError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error && typeof error.code === 'string' ? error.code.toLowerCase() : '';
+  const msg = 'message' in error && typeof error.message === 'string' ? error.message.toLowerCase() : '';
+
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'cancelled' ||
+    code === 'internal' ||
+    code === 'unknown'
+  ) {
+    return true;
+  }
+
+  return (
+    msg.includes('the client is offline') ||
+    msg.includes('failed to get document because the client is offline') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('unavailable')
+  );
+}
+
+const RETRY_DELAYS_MS = [450, 1200];
+
+export async function withFirestoreRetry<T>(
+  operation: (preferServer: boolean) => Promise<T>
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    const preferServer = attempt === RETRY_DELAYS_MS.length;
+    try {
+      return await operation(preferServer);
+    } catch (err) {
+      lastError = err;
+      if (attempt >= RETRY_DELAYS_MS.length || !isTransientFirestoreError(err)) {
+        throw err;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    }
+  }
+  throw lastError;
+}
+
 // Diagnostic connection test to verify network & Firestore availability
 export async function testConnection(): Promise<boolean> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn("Firestore appears offline. Check network configuration.");
+    if (isTransientFirestoreError(error)) {
+      console.warn('Firestore appears offline or unreachable. Retries will attempt recovery.');
       return false;
     }
-    // Document might simply not exist, which is a successful server contact
+    // Permission-denied or not-found still proves server connectivity
     return true;
   }
 }

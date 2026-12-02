@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PersonItem } from '../../types';
 import { SectionEyebrow, CornerBracket } from '../../components/common/Ornament';
@@ -23,28 +23,45 @@ export const AboutBoard: React.FC = () => {
   const [people, setPeople] = useState<PersonItem[]>(initialPeople || []);
   const [selectedYear, setSelectedYear] = useState<string>(academicYearTH);
   const [loading, setLoading] = useState(!initialPeople);
+  const [loadError, setLoadError] = useState(false);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedYear((prev) => prev || academicYearTH);
   }, [academicYearTH]);
 
-  useEffect(() => {
-    let active = true;
+  const fetchPeople = useCallback((forceRefresh = false) => {
+    setLoadError(false);
+    if (!getCachedPeopleSync() || forceRefresh) {
+      setLoading(true);
+    }
     loadPeopleList((list) => {
-      if (!active) return;
+      if (!mountedRef.current) return;
       setPeople(list);
       setLoading(false);
-    })
+      setLoadError(false);
+    }, forceRefresh)
       .catch((err) => {
         console.warn('Could not load board members:', err);
+        if (mountedRef.current && !getCachedPeopleSync()) {
+          setLoadError(true);
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (mountedRef.current) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => {
+    fetchPeople(false);
+  }, [fetchPeople]);
 
   const { allBoard, availableYears } = useMemo(() => {
     const yearsSet = new Set<string>();
@@ -169,6 +186,18 @@ export const AboutBoard: React.FC = () => {
               </div>
             );
           })}
+        </div>
+      ) : loadError && people.length === 0 ? (
+        <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+          <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <button
+            type="button"
+            onClick={() => fetchPeople(true)}
+            className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            {t('site.retryBtn')}
+          </button>
         </div>
       ) : (
         <div className="p-16 text-center border border-dashed border-gold-border/30 rounded-sm bg-surface/60 space-y-2">

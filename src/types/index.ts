@@ -140,6 +140,8 @@ export interface CareerEntry {
   organization: L10n;
   description?: L10n;
   highlights?: L10n[];
+  photoMediaId?: string;
+  photo?: ImageAsset;
 }
 
 export interface Achievement {
@@ -156,6 +158,7 @@ export interface PersonProfileMedia {
   id?: string;
   personId: string;
   achievementId?: string;
+  careerId?: string;
   photo: ImageAsset;
   order: number;
   updatedAt: Timestamp | string;

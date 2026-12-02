@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { UserCircle } from '@phosphor-icons/react';
@@ -50,27 +50,43 @@ export const AboutAdvisors: React.FC = () => {
     initialPeople ? filterAdvisors(initialPeople) : []
   );
   const [loading, setLoading] = useState(!initialPeople);
+  const [loadError, setLoadError] = useState(false);
   const [activeFilter, setActiveFilter] = useState<AdvisorFilterTab>('all');
 
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
-
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let active = true;
-    loadPeopleList((list) => {
-      if (!active) return;
-      setAdvisors(filterAdvisors(list));
-      setLoading(false);
-    })
-      .catch((err) => {
-        console.warn('Could not load advisors:', err);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
+
+  const fetchAdvisors = useCallback((forceRefresh = false) => {
+    setLoadError(false);
+    if (!getCachedPeopleSync() || forceRefresh) {
+      setLoading(true);
+    }
+    loadPeopleList((list) => {
+      if (!mountedRef.current) return;
+      setAdvisors(filterAdvisors(list));
+      setLoading(false);
+      setLoadError(false);
+    }, forceRefresh)
+      .catch((err) => {
+        console.warn('Could not load advisors:', err);
+        if (mountedRef.current && !getCachedPeopleSync()) {
+          setLoadError(true);
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    fetchAdvisors(false);
+  }, [fetchAdvisors]);
 
   const grouped = useMemo(() => {
     const teacher: PersonItem[] = [];
@@ -250,6 +266,18 @@ export const AboutAdvisors: React.FC = () => {
               <div className="h-3 bg-bg-alt rounded w-1/2 mx-auto" />
             </div>
           ))}
+        </div>
+      ) : loadError && advisors.length === 0 ? (
+        <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+          <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <button
+            type="button"
+            onClick={() => fetchAdvisors(true)}
+            className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            {t('site.retryBtn')}
+          </button>
         </div>
       ) : advisors.length === 0 ? (
         <div className="p-16 text-center border border-dashed border-gold-border/30 rounded-sm bg-surface/60 space-y-2">

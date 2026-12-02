@@ -17,7 +17,10 @@
     "openDetails": "เปิดอ่านรายละเอียด",
     "viewsCount": "อ่าน {{count}} ครั้ง",
     "academicYearLabel": "ปีการศึกษา {{year}}",
-    "copyright": "© พ.ศ. {{year}} {{name}} {{school}}"
+    "copyright": "© พ.ศ. {{year}} {{name}} {{school}}",
+    "loadErrorTitle": "ไม่สามารถโหลดข้อมูลจากเซิร์ฟเวอร์ได้ในขณะนี้",
+    "loadErrorDesc": "กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้ง",
+    "retryBtn": "ลองโหลดใหม่"
   },
   "l10n": {
     "thOriginalBadge": "ต้นฉบับภาษาไทย",
@@ -994,6 +997,7 @@
     "printProfile": "พิมพ์ประวัติ",
     "previewModeBanner": "โหมดตัวอย่างสำหรับผู้ดูแล (ยังไม่ได้เผยแพร่สาธารณะ หรือแสดงผลตัวอย่าง)",
     "viewPhotoAria": "ดูภาพประกอบประวัติ: {{title}} (ภาพที่ {{index}})",
+    "viewCareerPhotoAria": "ดูภาพประกอบเส้นทางการทำงาน: {{title}}",
     "viewAwardPhotoAria": "ดูภาพประกอบรางวัล: {{title}}",
     "photoCounter": "ภาพที่ {{current}} จาก {{total}}",
     "prevPhoto": "ภาพก่อนหน้า",

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -42,10 +42,19 @@ export const AlumniProfileRoute: React.FC = () => {
   const [cohort, setCohort] = useState<Cohort | null>(initialCohort);
   const [alumni, setAlumni] = useState<Alumni | null>(initialAlumni);
   const [loading, setLoading] = useState<boolean>(!initialAlumni);
+  const [loadError, setLoadError] = useState<boolean>(false);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (outletCtx?.cohort) {
@@ -62,35 +71,48 @@ export const AlumniProfileRoute: React.FC = () => {
     };
   }, [cohortId, outletCtx?.cohort]);
 
-  useEffect(() => {
-    if (!alumniId) return;
-    let active = true;
-    const hitInList = outletCtx?.alumniList?.find((a) => a.id === alumniId);
-    if (hitInList) {
-      setAlumni(hitInList);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-
-    loadAlumniProfile(alumniId, (item) => {
-      if (!active) return;
-      if (item && (!cohortId || item.cohortId === cohortId)) {
-        setAlumni(item);
-      } else if (!item) {
-        setAlumni(null);
+  const fetchProfile = useCallback(
+    (forceRefresh = false) => {
+      if (!alumniId) return;
+      setLoadError(false);
+      const hitInList = !forceRefresh ? outletCtx?.alumniList?.find((a) => a.id === alumniId) : undefined;
+      if (hitInList) {
+        setAlumni(hitInList);
+        setLoading(false);
+      } else {
+        setLoading(true);
       }
-      setLoading(false);
-    })
-      .catch((err) => console.warn('Could not load alumni profile:', err))
-      .finally(() => {
-        if (active) setLoading(false);
-      });
 
-    return () => {
-      active = false;
-    };
-  }, [alumniId, cohortId, outletCtx?.alumniList]);
+      loadAlumniProfile(
+        alumniId,
+        (item) => {
+          if (!mountedRef.current) return;
+          if (item && (!cohortId || item.cohortId === cohortId)) {
+            setAlumni(item);
+          } else if (!item) {
+            setAlumni(null);
+          }
+          setLoading(false);
+          setLoadError(false);
+        },
+        forceRefresh
+      )
+        .catch((err) => {
+          console.warn('Could not load alumni profile:', err);
+          if (mountedRef.current && !hitInList) {
+            setLoadError(true);
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current) setLoading(false);
+        });
+    },
+    [alumniId, cohortId, outletCtx?.alumniList]
+  );
+
+  useEffect(() => {
+    fetchProfile(false);
+  }, [fetchProfile]);
 
   const handleCloseModal = () => {
     navigate(localize(`/alumni/${cohortId}`));
@@ -214,6 +236,31 @@ export const AlumniProfileRoute: React.FC = () => {
               </div>
             ) : alumni ? (
               <AlumniProfileContent alumni={alumni} cohort={cohort} />
+            ) : loadError ? (
+              <div className="py-10 text-center space-y-3">
+                <h2 className="font-serif text-xl font-semibold text-heading">
+                  {t('site.loadErrorTitle')}
+                </h2>
+                <p className="text-xs text-text-muted max-w-md mx-auto">
+                  {t('site.loadErrorDesc')}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => fetchProfile(true)}
+                    className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+                  >
+                    {t('site.retryBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseModal}
+                    className="px-5 py-2 border border-gold text-heading text-xs font-medium rounded-sm hover:bg-brand-soft transition-colors cursor-pointer"
+                  >
+                    {t('alumni.backToCohort')}
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="py-10 text-center space-y-3">
                 <h2 className="font-serif text-xl font-semibold text-heading">
@@ -281,6 +328,30 @@ export const AlumniProfileRoute: React.FC = () => {
           </div>
         ) : alumni ? (
           <AlumniProfileContent alumni={alumni} cohort={cohort} />
+        ) : loadError ? (
+          <div className="py-12 text-center space-y-3">
+            <h1 className="font-serif text-2xl font-semibold text-heading">
+              {t('site.loadErrorTitle')}
+            </h1>
+            <p className="text-xs sm:text-sm text-text-muted max-w-md mx-auto">
+              {t('site.loadErrorDesc')}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => fetchProfile(true)}
+                className="px-5 py-2.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+              >
+                {t('site.retryBtn')}
+              </button>
+              <LocLink
+                to={cohortId ? `/alumni/${cohortId}` : '/alumni'}
+                className="inline-block px-5 py-2.5 border border-gold text-heading text-xs font-medium rounded-sm hover:bg-brand-soft transition-colors"
+              >
+                {cohortId ? t('alumni.backToCohort') : t('alumni.backToDirectory')}
+              </LocLink>
+            </div>
+          </div>
         ) : (
           <div className="py-12 text-center space-y-3">
             <h1 className="font-serif text-2xl font-semibold text-heading">

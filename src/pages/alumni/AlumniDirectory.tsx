@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FilmSlate, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { motion, useReducedMotion } from 'motion/react';
@@ -40,10 +40,19 @@ export const AlumniDirectory: React.FC = () => {
   const initialCached = getCachedCohortsSync();
   const [cohorts, setCohorts] = useState<Cohort[]>(() => initialCached || []);
   const [loading, setLoading] = useState<boolean>(() => !initialCached);
+  const [loadError, setLoadError] = useState<boolean>(false);
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedBucket, setSelectedBucket] = useState<string>('all');
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -52,24 +61,31 @@ export const AlumniDirectory: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  useEffect(() => {
-    let active = true;
+  const fetchCohorts = useCallback((forceRefresh = false) => {
+    setLoadError(false);
+    if (!getCachedCohortsSync() || forceRefresh) {
+      setLoading(true);
+    }
     loadPublishedCohorts((items) => {
-      if (!active) return;
+      if (!mountedRef.current) return;
       setCohorts(items);
       setLoading(false);
-    })
+      setLoadError(false);
+    }, forceRefresh)
       .catch((err) => {
         console.warn('Could not load published cohorts:', err);
+        if (mountedRef.current && !getCachedCohortsSync()) {
+          setLoadError(true);
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (mountedRef.current) setLoading(false);
       });
-
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => {
+    fetchCohorts(false);
+  }, [fetchCohorts]);
 
   // Build dynamic 4-year range jump buttons from available graduation years
   const yearBuckets = useMemo<YearBucket[]>(() => {
@@ -422,6 +438,18 @@ export const AlumniDirectory: React.FC = () => {
               );
             })}
           </div>
+        </div>
+      ) : loadError && cohorts.length === 0 ? (
+        <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+          <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <button
+            type="button"
+            onClick={() => fetchCohorts(true)}
+            className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            {t('site.retryBtn')}
+          </button>
         </div>
       ) : (
         <div className="p-12 sm:p-16 text-center border border-dashed border-gold-border/35 rounded-sm bg-surface/60 space-y-4">

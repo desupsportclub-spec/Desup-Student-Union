@@ -9,11 +9,59 @@ import {
   where,
   getDocs,
   getDocsFromCache,
+  getDocsFromServer,
   doc,
   getDoc,
   getDocFromCache,
+  getDocFromServer,
+  type Query,
+  type QuerySnapshot,
+  type DocumentReference,
+  type DocumentSnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { db, withFirestoreRetry } from './firebase';
+
+/**
+ * Resilient query fetch: on cold browsers (empty IndexedDB) an offline or stalled channel can
+ * make `getDocs()` silently resolve with an empty `fromCache` snapshot instead of throwing.
+ * Fall back to `getDocsFromServer` with bounded exponential backoff so cross-computer loads
+ * either recover automatically or surface a real error for the Retry UI.
+ */
+async function getDocsResilient<T = DocumentData>(q: Query<T>): Promise<QuerySnapshot<T>> {
+  return withFirestoreRetry(async (preferServer) => {
+    if (preferServer) {
+      return getDocsFromServer(q);
+    }
+    const snap = await getDocs(q);
+    if (snap.metadata.fromCache) {
+      try {
+        return await getDocsFromServer(q);
+      } catch (err) {
+        if (!snap.empty) {
+          return snap;
+        }
+        throw err;
+      }
+    }
+    return snap;
+  });
+}
+
+async function getDocResilient<T = DocumentData>(
+  ref: DocumentReference<T>
+): Promise<DocumentSnapshot<T>> {
+  return withFirestoreRetry(async (preferServer) => {
+    if (preferServer) {
+      return getDocFromServer(ref);
+    }
+    const snap = await getDoc(ref);
+    if (snap.metadata.fromCache && !snap.exists()) {
+      return getDocFromServer(ref);
+    }
+    return snap;
+  });
+}
 import {
   NewsItem,
   BannerItem,
@@ -207,8 +255,8 @@ async function fetchFreshNews(onUpdate?: (items: NewsItem[]) => void): Promise<N
       }
     }
 
-    // 2. Fetch latest from Firestore
-    const snap = await getDocs(newsQuery);
+    // 2. Fetch latest from Firestore with retry & empty-cache server verification
+    const snap = await getDocsResilient(newsQuery);
     const items: NewsItem[] = [];
     snap.forEach((d) => {
       items.push({ id: d.id, ...d.data() } as NewsItem);
@@ -242,9 +290,10 @@ async function fetchFreshNews(onUpdate?: (items: NewsItem[]) => void): Promise<N
  */
 export async function loadNewsArticle(
   id: string,
-  onUpdate?: (item: NewsItem | null) => void
+  onUpdate?: (item: NewsItem | null) => void,
+  forceRefresh = false
 ): Promise<NewsItem | null> {
-  const fromMemory = newsCache?.data.find((n) => n.id === id);
+  const fromMemory = !forceRefresh ? newsCache?.data.find((n) => n.id === id) : undefined;
   if (fromMemory) {
     onUpdate?.(fromMemory);
   } else {
@@ -259,7 +308,7 @@ export async function loadNewsArticle(
     }
   }
 
-  const snap = await getDoc(doc(db, 'news', id));
+  const snap = await getDocResilient(doc(db, 'news', id));
   if (!snap.exists()) {
     onUpdate?.(null);
     return null;
@@ -289,10 +338,11 @@ export async function loadNewsArticle(
  * Fetch active Hero banners with cache-first hydration and stale-while-revalidate
  */
 export async function loadActiveBanners(
-  onUpdate?: (items: BannerItem[]) => void
+  onUpdate?: (items: BannerItem[]) => void,
+  forceRefresh = false
 ): Promise<BannerItem[]> {
   const now = Date.now();
-  if (bannersCache) {
+  if (!forceRefresh && bannersCache) {
     onUpdate?.(bannersCache.data);
     if (now - bannersCache.fetchedAt < CACHE_TTL_MS) {
       return bannersCache.data;
@@ -335,7 +385,7 @@ async function fetchFreshBanners(onUpdate?: (items: BannerItem[]) => void): Prom
       }
     }
 
-    const snap = await getDocs(bannersRef);
+    const snap = await getDocsResilient(bannersRef);
     const list: BannerItem[] = [];
     snap.forEach((d) => {
       const item = { id: d.id, ...d.data() } as BannerItem;
@@ -361,10 +411,11 @@ async function fetchFreshBanners(onUpdate?: (items: BannerItem[]) => void): Prom
  * Fetch published events with cache-first hydration and stale-while-revalidate
  */
 export async function loadPublishedEvents(
-  onUpdate?: (items: EventItem[]) => void
+  onUpdate?: (items: EventItem[]) => void,
+  forceRefresh = false
 ): Promise<EventItem[]> {
   const now = Date.now();
-  if (eventsCache) {
+  if (!forceRefresh && eventsCache) {
     onUpdate?.(eventsCache.data);
     if (now - eventsCache.fetchedAt < CACHE_TTL_MS) {
       return eventsCache.data;
@@ -404,7 +455,7 @@ async function fetchFreshEvents(onUpdate?: (items: EventItem[]) => void): Promis
       }
     }
 
-    const snap = await getDocs(eventsQuery);
+    const snap = await getDocsResilient(eventsQuery);
     const list: EventItem[] = [];
     snap.forEach((d) => list.push({ id: d.id, ...d.data() } as EventItem));
     list.sort((a, b) => (a.startAt || '').localeCompare(b.startAt || ''));
@@ -427,9 +478,10 @@ async function fetchFreshEvents(onUpdate?: (items: EventItem[]) => void): Promis
  * Lightweight president-role query for Home hero card (avoids downloading full board/advisors photos).
  */
 export async function loadPresidentCandidates(
-  onUpdate?: (items: PersonItem[]) => void
+  onUpdate?: (items: PersonItem[]) => void,
+  forceRefresh = false
 ): Promise<PersonItem[]> {
-  if (peopleCache) {
+  if (!forceRefresh && peopleCache) {
     onUpdate?.(peopleCache.data);
     if (Date.now() - peopleCache.fetchedAt < CACHE_TTL_MS) {
       return peopleCache.data;
@@ -437,7 +489,7 @@ export async function loadPresidentCandidates(
   }
 
   const now = Date.now();
-  if (presidentCandidatesCache) {
+  if (!forceRefresh && presidentCandidatesCache) {
     onUpdate?.(presidentCandidatesCache.data);
     if (now - presidentCandidatesCache.fetchedAt < CACHE_TTL_MS) {
       return presidentCandidatesCache.data;
@@ -478,7 +530,7 @@ async function fetchFreshPresidentCandidates(
       }
     }
 
-    const snap = await getDocs(presQuery);
+    const snap = await getDocsResilient(presQuery);
     const list: PersonItem[] = [];
     snap.forEach((d) => list.push({ id: d.id, ...d.data() } as PersonItem));
 
@@ -500,10 +552,11 @@ async function fetchFreshPresidentCandidates(
  * Fetch people directory with cache-first hydration and stale-while-revalidate
  */
 export async function loadPeopleList(
-  onUpdate?: (items: PersonItem[]) => void
+  onUpdate?: (items: PersonItem[]) => void,
+  forceRefresh = false
 ): Promise<PersonItem[]> {
   const now = Date.now();
-  if (peopleCache) {
+  if (!forceRefresh && peopleCache) {
     onUpdate?.(peopleCache.data);
     if (now - peopleCache.fetchedAt < CACHE_TTL_MS) {
       return peopleCache.data;
@@ -542,7 +595,7 @@ async function fetchFreshPeople(onUpdate?: (items: PersonItem[]) => void): Promi
       }
     }
 
-    const snap = await getDocs(peopleRef);
+    const snap = await getDocsResilient(peopleRef);
     const list: PersonItem[] = [];
     snap.forEach((d) => list.push({ id: d.id, ...d.data() } as PersonItem));
 
@@ -610,7 +663,7 @@ async function fetchFreshDownloads(
       }
     }
 
-    const snap = await getDocs(downloadsRef);
+    const snap = await getDocsResilient(downloadsRef);
     const list: DownloadItem[] = [];
     snap.forEach((d) => list.push({ id: d.id, ...d.data() } as DownloadItem));
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
@@ -732,7 +785,7 @@ async function fetchFreshCohorts(onUpdate?: (items: Cohort[]) => void): Promise<
       }
     }
 
-    const snap = await getDocs(cohortsQuery);
+    const snap = await getDocsResilient(cohortsQuery);
     const list: Cohort[] = [];
     snap.forEach((d) => {
       const c = { id: d.id, ...d.data() } as Cohort;
@@ -758,9 +811,10 @@ async function fetchFreshCohorts(onUpdate?: (items: Cohort[]) => void): Promise<
  */
 export async function loadCohortById(
   cohortId: string,
-  onUpdate?: (cohort: Cohort | null) => void
+  onUpdate?: (cohort: Cohort | null) => void,
+  forceRefresh = false
 ): Promise<Cohort | null> {
-  const fromMemory = cohortsCache?.data.find((c) => c.id === cohortId);
+  const fromMemory = !forceRefresh ? cohortsCache?.data.find((c) => c.id === cohortId) : undefined;
   if (fromMemory) {
     onUpdate?.(fromMemory);
   } else {
@@ -775,7 +829,7 @@ export async function loadCohortById(
     }
   }
 
-  const snap = await getDoc(doc(db, 'cohorts', cohortId));
+  const snap = await getDocResilient(doc(db, 'cohorts', cohortId));
   if (!snap.exists()) {
     onUpdate?.(null);
     return null;
@@ -855,7 +909,7 @@ async function fetchFreshAlumniByCohort(
       }
     }
 
-    const snap = await getDocs(alumniQuery);
+    const snap = await getDocsResilient(alumniQuery);
     const list: Alumni[] = [];
     snap.forEach((d) => {
       const sanitized = sanitizePublicAlumni({ id: d.id, ...d.data() } as Alumni);
@@ -883,13 +937,16 @@ async function fetchFreshAlumniByCohort(
  */
 export async function loadAlumniProfile(
   alumniId: string,
-  onUpdate?: (item: Alumni | null) => void
+  onUpdate?: (item: Alumni | null) => void,
+  forceRefresh = false
 ): Promise<Alumni | null> {
-  for (const entry of alumniCohortCache.values()) {
-    const hit = entry.data.find((a) => a.id === alumniId);
-    if (hit) {
-      onUpdate?.(hit);
-      break;
+  if (!forceRefresh) {
+    for (const entry of alumniCohortCache.values()) {
+      const hit = entry.data.find((a) => a.id === alumniId);
+      if (hit) {
+        onUpdate?.(hit);
+        break;
+      }
     }
   }
 
@@ -903,7 +960,7 @@ export async function loadAlumniProfile(
     // Ignore cache miss
   }
 
-  const snap = await getDoc(doc(db, 'alumni', alumniId));
+  const snap = await getDocResilient(doc(db, 'alumni', alumniId));
   if (!snap.exists()) {
     onUpdate?.(null);
     return null;
@@ -984,7 +1041,7 @@ async function fetchFreshSongs(onUpdate?: (items: SongItem[]) => void): Promise<
       }
     }
 
-    const snap = await getDocs(songsQuery);
+    const snap = await getDocsResilient(songsQuery);
     const list: SongItem[] = [];
     snap.forEach((d) => {
       const s = { id: d.id, ...d.data() } as SongItem;
@@ -1031,14 +1088,20 @@ async function hydrateProfileMedia(
   const hasAchievementPhotos =
     Array.isArray(profile.achievements) &&
     profile.achievements.some((a) => Boolean(a.photoMediaId));
+  const hasCareerPhotos =
+    Array.isArray(profile.career) &&
+    profile.career.some((c) => Boolean(c.photoMediaId));
 
-  if (photoIds.length === 0 && !hasAchievementPhotos) return profile;
+  if (photoIds.length === 0 && !hasAchievementPhotos && !hasCareerPhotos) return profile;
 
   try {
     const mediaCol = collection(db, 'peopleProfiles', personId, 'media');
-    const snap = fromCacheOnly ? await getDocsFromCache(mediaCol) : await getDocs(mediaCol);
+    const snap = fromCacheOnly
+      ? await getDocsFromCache(mediaCol)
+      : await getDocsResilient(mediaCol);
     const mediaMap = new Map<string, ImageAsset>();
     const mediaByAchievementId = new Map<string, ImageAsset>();
+    const mediaByCareerId = new Map<string, ImageAsset>();
     snap.forEach((d) => {
       const m = d.data() as PersonProfileMedia;
       if (m.photo?.url) {
@@ -1046,13 +1109,23 @@ async function hydrateProfileMedia(
         if (m.achievementId && !mediaByAchievementId.has(m.achievementId)) {
           mediaByAchievementId.set(m.achievementId, m.photo);
         }
+        if (m.careerId && !mediaByCareerId.has(m.careerId)) {
+          mediaByCareerId.set(m.careerId, m.photo);
+        }
       }
     });
 
     const galleryPhotos = photoIds
-      .slice(0, 7)
+      .slice(0, 8)
       .map((id) => mediaMap.get(id))
       .filter((img): img is ImageAsset => Boolean(img?.url));
+
+    const hydratedCareer = profile.career.map((entry) => {
+      const careerPhoto =
+        (entry.photoMediaId ? mediaMap.get(entry.photoMediaId) : undefined) ||
+        mediaByCareerId.get(entry.id);
+      return careerPhoto?.url ? { ...entry, photo: careerPhoto } : entry;
+    });
 
     const hydratedAchievements = profile.achievements.map((ach) => {
       const achPhoto =
@@ -1064,6 +1137,7 @@ async function hydrateProfileMedia(
     return {
       ...profile,
       ...(galleryPhotos.length > 0 ? { galleryPhotos } : {}),
+      career: hydratedCareer,
       achievements: hydratedAchievements,
     };
   } catch {
@@ -1080,12 +1154,15 @@ function buildPersonProfileSignature(profile: PersonProfile | null): string {
       ? String((profile.updatedAt as { toMillis: () => number }).toMillis())
       : '';
   const gallerySig = `${(profile.galleryPhotoIds || []).join(',')}:${profile.galleryPhotos?.length || 0}`;
+  const careerSig = profile.career
+    .map((c) => `${c.id}:${c.photoMediaId ?? ''}:${c.photo?.url ? 1 : 0}`)
+    .join(',');
   const achSig = profile.achievements
     .map((a) => `${a.id}:${a.photoMediaId ?? ''}:${a.photo?.url ? 1 : 0}`)
     .join(',');
   return `${profile.personId}:${profile.published ? 1 : 0}:${profile.consent?.publishContacts ? 1 : 0}:${
     profile.career.length
-  }:${profile.achievements.length}:${gallerySig}:${achSig}:${updatedStr}`;
+  }:${profile.achievements.length}:${gallerySig}:${careerSig}:${achSig}:${updatedStr}`;
 }
 
 /**
@@ -1152,7 +1229,7 @@ async function fetchFreshPersonProfile(
       }
     }
 
-    const snap = await getDoc(profileRef);
+    const snap = await getDocResilient(profileRef);
     const sanitizedFresh = snap.exists()
       ? sanitizePublicPersonProfile({
           personId: snap.id,

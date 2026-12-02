@@ -71,9 +71,11 @@ interface CareerFormItem {
   descEn: string;
   highlightsTh: string;
   highlightsEn: string;
+  photoMediaId?: string;
+  photo?: ImageAsset;
 }
 
-const MAX_PROFILE_GALLERY_PHOTOS = 7;
+const MAX_PROFILE_GALLERY_PHOTOS = 8;
 
 type AdminPeopleTab = PersonRole | 'archive';
 type ArchiveRoleFilter = 'all' | 'board' | 'advisor' | 'president';
@@ -147,7 +149,19 @@ function parseHighlights(thText: string, enText: string): L10n[] {
   }));
 }
 
-function careerToFormItem(entry: CareerEntry): CareerFormItem {
+function careerToFormItem(
+  entry: CareerEntry,
+  mediaMap?: Map<string, PersonProfileMedia>,
+  fallbackByCareerId?: Map<string, { mediaId: string; photo: ImageAsset }>
+): CareerFormItem {
+  const mediaFromRef = entry.photoMediaId ? mediaMap?.get(entry.photoMediaId) : undefined;
+  const fallback = entry.id ? fallbackByCareerId?.get(entry.id) : undefined;
+  const resolvedMediaId =
+    mediaFromRef?.photo?.url && entry.photoMediaId ? entry.photoMediaId : fallback?.mediaId;
+  const resolvedPhoto = mediaFromRef?.photo?.url
+    ? mediaFromRef.photo
+    : fallback?.photo || entry.photo;
+
   return {
     id: entry.id || createLocalEntryId('career'),
     fromYearTH: String(entry.fromYearTH || ''),
@@ -160,6 +174,9 @@ function careerToFormItem(entry: CareerEntry): CareerFormItem {
     descEn: entry.description?.en || '',
     highlightsTh: (entry.highlights || []).map((h) => h.th || '').filter(Boolean).join('\n'),
     highlightsEn: (entry.highlights || []).map((h) => h.en || '').join('\n').trimEnd(),
+    ...(resolvedMediaId && resolvedPhoto?.url
+      ? { photoMediaId: resolvedMediaId, photo: resolvedPhoto }
+      : {}),
   };
 }
 
@@ -280,6 +297,8 @@ export const AdminPeople: React.FC = () => {
     null
   );
   const [achievementPhotoError, setAchievementPhotoError] = useState<Record<string, string>>({});
+  const [uploadingCareerPhotoId, setUploadingCareerPhotoId] = useState<string | null>(null);
+  const [careerPhotoError, setCareerPhotoError] = useState<Record<string, string>>({});
   const profileFetchSeqRef = useRef(0);
   const loadedMediaIdsRef = useRef<string[]>([]);
 
@@ -313,6 +332,8 @@ export const AdminPeople: React.FC = () => {
     setGalleryPhotoError(null);
     setUploadingAchievementPhotoId(null);
     setAchievementPhotoError({});
+    setUploadingCareerPhotoId(null);
+    setCareerPhotoError({});
     loadedMediaIdsRef.current = [];
   };
 
@@ -426,6 +447,7 @@ export const AdminPeople: React.FC = () => {
         if (profileFetchSeqRef.current !== reqSeq) return;
         const mediaMap = new Map<string, PersonProfileMedia>();
         const mediaByAchievementId = new Map<string, { mediaId: string; photo: ImageAsset }>();
+        const mediaByCareerId = new Map<string, { mediaId: string; photo: ImageAsset }>();
         const loadedIds: string[] = [];
         if (mediaRes.status === 'fulfilled') {
           mediaRes.value.forEach((mDoc) => {
@@ -434,6 +456,12 @@ export const AdminPeople: React.FC = () => {
             loadedIds.push(mDoc.id);
             if (mData.achievementId && mData.photo?.url) {
               mediaByAchievementId.set(mData.achievementId, {
+                mediaId: mDoc.id,
+                photo: mData.photo,
+              });
+            }
+            if (mData.careerId && mData.photo?.url) {
+              mediaByCareerId.set(mData.careerId, {
                 mediaId: mDoc.id,
                 photo: mData.photo,
               });
@@ -458,7 +486,9 @@ export const AdminPeople: React.FC = () => {
           setProfileQuoteTh(data.quote?.th || item.quote || '');
           setProfileQuoteEn(data.quote?.en || item.quoteEn || '');
           setCareerDraft(
-            Array.isArray(data.career) ? data.career.map(careerToFormItem) : []
+            Array.isArray(data.career)
+              ? data.career.map((entry) => careerToFormItem(entry, mediaMap, mediaByCareerId))
+              : []
           );
           setAchievementsDraft(
             Array.isArray(data.achievements)
@@ -474,7 +504,12 @@ export const AdminPeople: React.FC = () => {
             for (const mId of data.galleryPhotoIds) {
               if (hydratedGallery.length >= MAX_PROFILE_GALLERY_PHOTOS) break;
               const docItem = mediaMap.get(mId);
-              if (docItem?.photo?.url && !docItem.achievementId && !seenGallery.has(mId)) {
+              if (
+                docItem?.photo?.url &&
+                !docItem.achievementId &&
+                !docItem.careerId &&
+                !seenGallery.has(mId)
+              ) {
                 seenGallery.add(mId);
                 hydratedGallery.push({ mediaId: mId, asset: docItem.photo });
               }
@@ -482,7 +517,10 @@ export const AdminPeople: React.FC = () => {
           }
           if (hydratedGallery.length === 0 && mediaMap.size > 0) {
             const orderedFallback = Array.from(mediaMap.values())
-              .filter((m) => !m.achievementId && Boolean(m.photo?.url) && Boolean(m.id))
+              .filter(
+                (m) =>
+                  !m.achievementId && !m.careerId && Boolean(m.photo?.url) && Boolean(m.id)
+              )
               .sort((a, b) => (a.order || 0) - (b.order || 0))
               .slice(0, MAX_PROFILE_GALLERY_PHOTOS);
             for (const m of orderedFallback) {
@@ -562,6 +600,7 @@ export const AdminPeople: React.FC = () => {
         },
         ...(descObj ? { description: descObj } : {}),
         ...(highlights.length > 0 ? { highlights } : {}),
+        ...(c.photoMediaId && c.photo?.url ? { photoMediaId: c.photoMediaId } : {}),
       });
     }
     return { entries };
@@ -647,6 +686,9 @@ export const AdminPeople: React.FC = () => {
           },
           description: buildL10nOptional(c.descTh, c.descEn),
           ...(highlights.length > 0 ? { highlights } : {}),
+          ...(c.photoMediaId && c.photo?.url
+            ? { photoMediaId: c.photoMediaId, photo: c.photo }
+            : {}),
         };
       });
 
@@ -721,7 +763,7 @@ export const AdminPeople: React.FC = () => {
       setFormError('กำลังโหลดข้อมูลประวัติเดิม กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
-    if (uploadingGalleryState || uploadingAchievementPhotoId) {
+    if (uploadingGalleryState || uploadingAchievementPhotoId || uploadingCareerPhotoId) {
       setFormError('กำลังประมวลผลรูปภาพ กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
@@ -1022,7 +1064,7 @@ export const AdminPeople: React.FC = () => {
         });
         opCount += 1;
 
-        // Persist profile gallery media docs (up to 7) & 1 photo per achievement, removing deleted media docs cleanly
+        // Persist profile gallery media docs (up to 8), 1 photo per career entry & achievement, removing deleted media docs cleanly
         const activeMediaIds = new Set<string>();
         const mediaOps: Array<() => void> = [];
 
@@ -1034,7 +1076,7 @@ export const AdminPeople: React.FC = () => {
             ...(typeof p.asset.width === 'number' ? { width: p.asset.width } : {}),
             ...(typeof p.asset.height === 'number' ? { height: p.asset.height } : {}),
           };
-          const mediaDocPayload: Omit<PersonProfileMedia, 'id' | 'achievementId'> = {
+          const mediaDocPayload: Omit<PersonProfileMedia, 'id' | 'achievementId' | 'careerId'> = {
             personId: id,
             photo: cleanPhoto,
             order: pIdx,
@@ -1042,6 +1084,40 @@ export const AdminPeople: React.FC = () => {
           };
           mediaOps.push(() => {
             batch.set(doc(db, 'peopleProfiles', id, 'media', p.mediaId), mediaDocPayload);
+            opCount += 1;
+          });
+        });
+
+        careerDraft.forEach((careerItem) => {
+          if (!careerItem.photoMediaId || !careerItem.photo?.url) return;
+          activeMediaIds.add(careerItem.photoMediaId);
+          const cleanPhoto: ImageAsset = {
+            url: careerItem.photo.url,
+            alt: (
+              careerItem.photo.alt ||
+              careerItem.roleTh.trim() ||
+              name.trim() ||
+              'ภาพประกอบเส้นทางการทำงาน'
+            ).slice(0, 300),
+            ...(typeof careerItem.photo.width === 'number'
+              ? { width: careerItem.photo.width }
+              : {}),
+            ...(typeof careerItem.photo.height === 'number'
+              ? { height: careerItem.photo.height }
+              : {}),
+          };
+          const mediaDocPayload: Omit<PersonProfileMedia, 'id'> = {
+            personId: id,
+            careerId: careerItem.id,
+            photo: cleanPhoto,
+            order: 0,
+            updatedAt: now,
+          };
+          mediaOps.push(() => {
+            batch.set(
+              doc(db, 'peopleProfiles', id, 'media', careerItem.photoMediaId!),
+              mediaDocPayload
+            );
             opCount += 1;
           });
         });
@@ -1442,6 +1518,7 @@ export const AdminPeople: React.FC = () => {
                   const cleanMedia: Omit<PersonProfileMedia, 'id'> = {
                     personId: mData.personId || person.id,
                     ...(mData.achievementId ? { achievementId: mData.achievementId } : {}),
+                    ...(mData.careerId ? { careerId: mData.careerId } : {}),
                     photo: {
                       url: compressedMedia.url,
                       alt: (mData.photo?.alt || person.name || 'ภาพประกอบประวัติ').slice(0, 300),
@@ -1677,11 +1754,80 @@ export const AdminPeople: React.FC = () => {
   };
 
   const handleRemoveCareer = (idx: number) => {
+    const removedId = careerDraft[idx]?.id;
     setProfileTouched(true);
     setCareerDraft((prev) => prev.filter((_, i) => i !== idx));
+    if (removedId) {
+      setCareerPhotoError((prev) => {
+        if (!(removedId in prev)) return prev;
+        const next = { ...prev };
+        delete next[removedId];
+        return next;
+      });
+    }
   };
 
-  // Profile gallery helpers (up to 7 photos below About/Bio)
+  const handleSetCareerPhoto = async (careerIdx: number, fileList: FileList | null) => {
+    const file = fileList?.[0];
+    const targetCareer = careerDraft[careerIdx];
+    if (!file || !targetCareer) return;
+
+    const careerId = targetCareer.id;
+    setCareerPhotoError((prev) => {
+      if (!(careerId in prev)) return prev;
+      const next = { ...prev };
+      delete next[careerId];
+      return next;
+    });
+    setUploadingCareerPhotoId(careerId);
+
+    try {
+      const asset = await uploadImage(file, {
+        folder: 'career_photos',
+        maxDimension: 1200,
+        maxSizeMB: 0.22,
+        alt: (
+          targetCareer.roleTh.trim() ||
+          name.trim() ||
+          'ภาพประกอบเส้นทางการทำงาน'
+        ).slice(0, 200),
+      });
+      const mediaId = targetCareer.photoMediaId || createLocalEntryId('careermedia');
+      setProfileTouched(true);
+      setCareerDraft((prev) =>
+        prev.map((item) =>
+          item.id === careerId ? { ...item, photoMediaId: mediaId, photo: asset } : item
+        )
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'ไม่สามารถประมวลผลรูปภาพได้ กรุณาลองเลือกไฟล์ JPG, PNG หรือ WebP';
+      setCareerPhotoError((prev) => ({ ...prev, [careerId]: msg }));
+    } finally {
+      setUploadingCareerPhotoId((curr) => (curr === careerId ? null : curr));
+    }
+  };
+
+  const handleRemoveCareerPhoto = (careerIdx: number) => {
+    const targetCareer = careerDraft[careerIdx];
+    if (!targetCareer) return;
+    setProfileTouched(true);
+    setCareerDraft((prev) =>
+      prev.map((item, i) =>
+        i === careerIdx ? { ...item, photoMediaId: undefined, photo: undefined } : item
+      )
+    );
+    setCareerPhotoError((prev) => {
+      if (!(targetCareer.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetCareer.id];
+      return next;
+    });
+  };
+
+  // Profile gallery helpers (up to 8 photos below About/Bio)
   const handleAddGalleryPhotos = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const remaining = MAX_PROFILE_GALLERY_PHOTOS - galleryPhotosDraft.length;
@@ -3020,7 +3166,7 @@ export const AdminPeople: React.FC = () => {
                           </div>
 
                           <p className="text-[11px] text-text-muted">
-                            เพิ่มได้สูงสุด 7 รูป แสดงใต้ประวัติโดยสังเขป ระบบบีบอัดความละเอียดคมชัด (สูงสุด 1200px) เพื่อไม่ให้ภาพแตก
+                            เพิ่มได้สูงสุด 8 รูป แสดงใต้ประวัติโดยสังเขป ระบบบีบอัดความละเอียดคมชัด (สูงสุด 1200px) เพื่อไม่ให้ภาพแตก
                           </p>
 
                           {galleryPhotoError && (
@@ -3314,6 +3460,106 @@ export const AdminPeople: React.FC = () => {
                                     </div>
                                   </div>
                                 )}
+
+                                {/* 1 photo per career entry */}
+                                <div className="pt-2 border-t border-gold-border/15 space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] font-medium text-heading inline-flex items-center gap-1.5">
+                                      <Images size={13} weight="light" className="text-gold-text" />
+                                      <span>รูปภาพประกอบช่วงการทำงาน (ไม่บังคับ · สูงสุด 1 รูป)</span>
+                                    </span>
+                                    {!entry.photo?.url && (
+                                      <label
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 border border-gold-border/35 bg-surface rounded-sm text-[11px] font-medium text-heading transition-colors ${
+                                          uploadingCareerPhotoId === entry.id
+                                            ? 'opacity-50 cursor-not-allowed'
+                                            : 'hover:border-gold hover:text-accent cursor-pointer'
+                                        }`}
+                                      >
+                                        <Plus size={11} weight="bold" />
+                                        <span>
+                                          {uploadingCareerPhotoId === entry.id
+                                            ? 'กำลังบีบอัดรูป...'
+                                            : 'เพิ่มรูปประกอบ (1 รูป)'}
+                                        </span>
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          disabled={uploadingCareerPhotoId === entry.id}
+                                          className="sr-only"
+                                          onChange={(e) => {
+                                            const files = e.target.files;
+                                            void handleSetCareerPhoto(idx, files);
+                                            e.target.value = '';
+                                          }}
+                                        />
+                                      </label>
+                                    )}
+                                  </div>
+
+                                  {careerPhotoError[entry.id] && (
+                                    <p className="text-[11px] text-error bg-error-bg/70 border border-error/25 px-2.5 py-1.5 rounded-sm">
+                                      {careerPhotoError[entry.id]}
+                                    </p>
+                                  )}
+
+                                  {entry.photo?.url && (
+                                    <div className="flex items-center gap-3 p-2 bg-surface border border-gold-border/25 rounded-sm">
+                                      <div className="w-20 h-16 shrink-0 rounded-sm overflow-hidden bg-bg-alt border border-gold-border/20">
+                                        <img
+                                          src={entry.photo.url}
+                                          alt={
+                                            entry.photo.alt ||
+                                            entry.roleTh ||
+                                            'ภาพประกอบเส้นทางการทำงาน'
+                                          }
+                                          className="w-full h-full object-cover"
+                                        />
+                                      </div>
+                                      <div className="min-w-0 flex-1 space-y-1.5">
+                                        <p className="text-[10px] text-text-muted tabular-numbers">
+                                          {entry.photo.width && entry.photo.height
+                                            ? `${entry.photo.width}×${entry.photo.height} px · บีบอัดพร้อมบันทึก`
+                                            : 'บีบอัดพร้อมบันทึก'}
+                                        </p>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <label
+                                            className={`inline-flex items-center gap-1 px-2 py-1 border border-gold-border/35 bg-surface-elevated rounded-sm text-[11px] text-heading transition-colors ${
+                                              uploadingCareerPhotoId === entry.id
+                                                ? 'opacity-50 cursor-not-allowed'
+                                                : 'hover:border-gold hover:text-accent cursor-pointer'
+                                            }`}
+                                          >
+                                            <span>
+                                              {uploadingCareerPhotoId === entry.id
+                                                ? 'กำลังอัปโหลด...'
+                                                : 'เปลี่ยนรูป'}
+                                            </span>
+                                            <input
+                                              type="file"
+                                              accept="image/*"
+                                              disabled={uploadingCareerPhotoId === entry.id}
+                                              className="sr-only"
+                                              onChange={(e) => {
+                                                const files = e.target.files;
+                                                void handleSetCareerPhoto(idx, files);
+                                                e.target.value = '';
+                                              }}
+                                            />
+                                          </label>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRemoveCareerPhoto(idx)}
+                                            className="inline-flex items-center gap-1 px-2 py-1 border border-error/25 text-error rounded-sm hover:bg-error-bg text-[11px] cursor-pointer"
+                                          >
+                                            <Trash size={11} />
+                                            <span>ลบรูป</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             ))}
                           </div>

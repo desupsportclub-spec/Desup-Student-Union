@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { doc, updateDoc, increment } from 'firebase/firestore';
@@ -45,35 +45,48 @@ export const NewsDetail: React.FC = () => {
       .slice(0, 3);
   });
   const [loading, setLoading] = useState<boolean>(() => !initialCachedItem);
+  const [loadError, setLoadError] = useState<boolean>(false);
   const [copyNotice, setCopyNotice] = useState(false);
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
 
+  const mountedRef = useRef(true);
   useEffect(() => {
-    if (!id) return;
-    let active = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-    const cachedMatch = getCachedNewsSync()?.find((n) => n.id === id) || null;
-    if (cachedMatch) {
-      setNews(cachedMatch);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-
-    async function loadArticle() {
+  const fetchArticle = useCallback(
+    async (forceRefresh = false) => {
       if (!id) return;
-      try {
-        const resolved = await loadNewsArticle(id, (item) => {
-          if (!active) return;
-          if (item) {
-            setNews(item);
-            setLoading(false);
-          }
-        });
+      setLoadError(false);
 
-        if (!active) return;
+      const cachedMatch = !forceRefresh ? getCachedNewsSync()?.find((n) => n.id === id) || null : null;
+      if (cachedMatch) {
+        setNews(cachedMatch);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+
+      try {
+        const resolved = await loadNewsArticle(
+          id,
+          (item) => {
+            if (!mountedRef.current) return;
+            if (item) {
+              setNews(item);
+              setLoading(false);
+              setLoadError(false);
+            }
+          },
+          forceRefresh
+        );
+
+        if (!mountedRef.current) return;
         setLoading(false);
 
         if (resolved) {
@@ -82,7 +95,7 @@ export const NewsDetail: React.FC = () => {
             sessionStorage.setItem(sessionKey, 'true');
             updateDoc(doc(db, 'news', id), { views: increment(1) })
               .then(() => {
-                if (active) {
+                if (mountedRef.current) {
                   setNews((prev) => (prev ? { ...prev, views: (prev.views || 0) + 1 } : null));
                 }
               })
@@ -90,7 +103,7 @@ export const NewsDetail: React.FC = () => {
           }
 
           loadPublishedNews((allItems) => {
-            if (!active) return;
+            if (!mountedRef.current) return;
             const relList = allItems
               .filter((item) => item.id !== id && item.category === resolved.category)
               .slice(0, 3);
@@ -100,18 +113,20 @@ export const NewsDetail: React.FC = () => {
           setNews(null);
         }
       } catch (err) {
-        console.warn("Could not load article:", err);
+        console.warn('Could not load article:', err);
+        if (mountedRef.current && !cachedMatch) {
+          setLoadError(true);
+        }
       } finally {
-        if (active) setLoading(false);
+        if (mountedRef.current) setLoading(false);
       }
-    }
+    },
+    [id]
+  );
 
-    loadArticle();
-
-    return () => {
-      active = false;
-    };
-  }, [id]);
+  useEffect(() => {
+    void fetchArticle(false);
+  }, [fetchArticle]);
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(window.location.href);
@@ -140,6 +155,32 @@ export const NewsDetail: React.FC = () => {
   }
 
   if (!news) {
+    if (loadError) {
+      return (
+        <div className="max-w-[760px] mx-auto px-6 py-20 text-center space-y-4">
+          <SeoHead titleKey="site.loadErrorTitle" descriptionKey="site.loadErrorDesc" />
+          <Emblem size={64} className="mx-auto" />
+          <h1 className="font-serif text-2xl text-heading">{t('site.loadErrorTitle')}</h1>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => void fetchArticle(true)}
+              className="px-6 py-2 bg-brand text-brand-contrast hover:bg-brand-hover text-xs rounded-sm transition-colors cursor-pointer"
+            >
+              {t('site.retryBtn')}
+            </button>
+            <LocLink
+              to="/news"
+              className="inline-block px-6 py-2 border border-gold text-heading hover:bg-brand-soft text-xs rounded-sm transition-colors"
+            >
+              {t('news.backToNews')}
+            </LocLink>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="max-w-[760px] mx-auto px-6 py-20 text-center space-y-4">
         <SeoHead titleKey="news.notFoundTitle" descriptionKey="news.notFoundDesc" />

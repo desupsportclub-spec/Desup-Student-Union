@@ -17,7 +17,10 @@
     "openDetails": "Read Article",
     "viewsCount": "{{count}} views",
     "academicYearLabel": "Academic Year {{year}}",
-    "copyright": "© {{year}} {{name}} · {{school}}"
+    "copyright": "© {{year}} {{name}} · {{school}}",
+    "loadErrorTitle": "Unable to load data from the server right now",
+    "loadErrorDesc": "Please check your internet connection and try again.",
+    "retryBtn": "Try Again"
   },
   "l10n": {
     "thOriginalBadge": "Thai Original",
@@ -995,6 +998,7 @@
     "printProfile": "Print Profile",
     "previewModeBanner": "Admin Preview Mode (unpublished or draft visibility)",
     "viewPhotoAria": "View profile photo: {{title}} (image {{index}})",
+    "viewCareerPhotoAria": "View career milestone photo: {{title}}",
     "viewAwardPhotoAria": "View award photo: {{title}}",
     "photoCounter": "Photo {{current}} of {{total}}",
     "prevPhoto": "Previous photo",

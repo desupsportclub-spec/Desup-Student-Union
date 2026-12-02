@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import useEmblaCarousel from 'embla-carousel-react';
 import Lightbox from 'yet-another-react-lightbox';
@@ -99,9 +99,11 @@ export const Home: React.FC = () => {
   const [recentNews, setRecentNews] = useState<NewsItem[]>(() => initialNewsSplit?.recent || []);
   const [pinnedNews, setPinnedNews] = useState<NewsItem[]>(() => initialNewsSplit?.pinnedList || []);
   const [newsLoading, setNewsLoading] = useState<boolean>(() => !initialNews);
+  const [newsError, setNewsError] = useState<boolean>(false);
   const [upcomingEvents, setUpcomingEvents] = useState<EventItem[]>(() =>
     initialEvents ? initialEvents.filter((e) => isEventActiveOrUpcoming(e)).slice(0, 6) : []
   );
+  const [eventsError, setEventsError] = useState<boolean>(false);
   const [president, setPresident] = useState<PersonItem | null>(() =>
     initialPeople ? resolveCurrentPresident(initialPeople, academicYearTH) : null
   );
@@ -119,6 +121,13 @@ export const Home: React.FC = () => {
   const [lightboxIndex, setLightboxIndex] = useState(0);
 
   const [emblaRef] = useEmblaCarousel({ align: 'start', loop: false, dragFree: true });
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const applyNewsList = useCallback((newsList: NewsItem[]) => {
     const { featured, recent, pinnedList, photos } = splitHomeNews(newsList);
@@ -129,69 +138,91 @@ export const Home: React.FC = () => {
     setNewsLoading(false);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-
-    const loadBannersTask = loadActiveBanners((list) => {
-      if (active) setBanners(list);
-    });
-
-    const loadNewsTask = loadPublishedNews((list) => {
-      if (active) applyNewsList(list);
-    }).finally(() => {
-      if (active) setNewsLoading(false);
-    });
-
-    const loadEventsTask = loadPublishedEvents((list) => {
-      if (!active) return;
-      setUpcomingEvents(list.filter((e) => isEventActiveOrUpcoming(e)).slice(0, 6));
-    });
-
-    const loadPeopleTask = loadPresidentCandidates((list) => {
-      if (!active) return;
-      const resolved = resolveCurrentPresident(list, academicYearTH);
-      if (resolved) setPresident(resolved);
-    }).then((list) => {
-      if (!active) return;
-      const resolved = resolveCurrentPresident(list, academicYearTH);
-      if (resolved) {
-        setPresident(resolved);
-        return;
+  const fetchHomeData = useCallback(
+    (forceRefresh = false) => {
+      setNewsError(false);
+      setEventsError(false);
+      if (!getCachedNewsSync() || forceRefresh) {
+        setNewsLoading(true);
       }
-      return loadPeopleList((fullList) => {
-        if (!active) return;
-        setPresident(resolveCurrentPresident(fullList, academicYearTH));
+
+      const loadBannersTask = loadActiveBanners((list) => {
+        if (mountedRef.current) setBanners(list);
+      }, forceRefresh);
+
+      const loadNewsTask = loadPublishedNews((list) => {
+        if (!mountedRef.current) return;
+        applyNewsList(list);
+        setNewsError(false);
+      }, forceRefresh)
+        .catch((err) => {
+          console.warn('Could not load home news:', err);
+          if (mountedRef.current && !getCachedNewsSync()) {
+            setNewsError(true);
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current) setNewsLoading(false);
+        });
+
+      const loadEventsTask = loadPublishedEvents((list) => {
+        if (!mountedRef.current) return;
+        setUpcomingEvents(list.filter((e) => isEventActiveOrUpcoming(e)).slice(0, 6));
+        setEventsError(false);
+      }, forceRefresh).catch((err) => {
+        console.warn('Could not load home events:', err);
+        if (mountedRef.current && !getCachedEventsSync()) {
+          setEventsError(true);
+        }
       });
-    });
 
-    const loadComplaintsTask = auth.currentUser
-      ? getDocs(collection(db, 'complaints'))
-          .then((complaintsSnap) => {
-            if (!active) return;
-            const list: Pick<ComplaintItem, 'status'>[] = [];
-            complaintsSnap.forEach((d) => {
-              const status = d.data().status;
-              if (status) list.push({ status });
-            });
-            const computed = computeComplaintStats(list);
-            setAdminComplaintStats(computed);
-            void syncComplaintStatsToSettings(computed);
-          })
-          .catch(() => {})
-      : Promise.resolve();
+      const loadPeopleTask = loadPresidentCandidates((list) => {
+        if (!mountedRef.current) return;
+        const resolved = resolveCurrentPresident(list, academicYearTH);
+        if (resolved) setPresident(resolved);
+      }, forceRefresh).then((list) => {
+        if (!mountedRef.current) return;
+        const resolved = resolveCurrentPresident(list, academicYearTH);
+        if (resolved) {
+          setPresident(resolved);
+          return;
+        }
+        return loadPeopleList((fullList) => {
+          if (!mountedRef.current) return;
+          setPresident(resolveCurrentPresident(fullList, academicYearTH));
+        }, forceRefresh);
+      });
 
-    Promise.allSettled([
-      loadBannersTask,
-      loadNewsTask,
-      loadEventsTask,
-      loadPeopleTask,
-      loadComplaintsTask,
-    ]);
+      const loadComplaintsTask = auth.currentUser
+        ? getDocs(collection(db, 'complaints'))
+            .then((complaintsSnap) => {
+              if (!mountedRef.current) return;
+              const list: Pick<ComplaintItem, 'status'>[] = [];
+              complaintsSnap.forEach((d) => {
+                const status = d.data().status;
+                if (status) list.push({ status });
+              });
+              const computed = computeComplaintStats(list);
+              setAdminComplaintStats(computed);
+              void syncComplaintStatsToSettings(computed);
+            })
+            .catch(() => {})
+        : Promise.resolve();
 
-    return () => {
-      active = false;
-    };
-  }, [applyNewsList, academicYearTH]);
+      Promise.allSettled([
+        loadBannersTask,
+        loadNewsTask,
+        loadEventsTask,
+        loadPeopleTask,
+        loadComplaintsTask,
+      ]);
+    },
+    [applyNewsList, academicYearTH]
+  );
+
+  useEffect(() => {
+    fetchHomeData(false);
+  }, [fetchHomeData]);
 
   // เลือกคำกล่าวหัวข้อ สาร และชื่อนายกองค์การตามภาษาปัจจุบัน พร้อมคำแปลเริ่มต้นกรณีข้อความยังเป็นค่าตั้งต้น
   const headlineRes =
@@ -544,6 +575,18 @@ export const Home: React.FC = () => {
               </div>
             );
           })()
+        ) : newsError ? (
+          <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+            <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+            <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+            <button
+              type="button"
+              onClick={() => fetchHomeData(true)}
+              className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              {t('site.retryBtn')}
+            </button>
+          </div>
         ) : (
           <div className="p-12 text-center border border-dashed border-gold-border/30 rounded-sm bg-surface/50">
             <p className="font-serif text-lg text-heading mb-2">{t('home.noNewsTitle')}</p>
@@ -673,6 +716,18 @@ export const Home: React.FC = () => {
                 );
               })}
             </div>
+          </div>
+        ) : eventsError ? (
+          <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+            <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+            <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+            <button
+              type="button"
+              onClick={() => fetchHomeData(true)}
+              className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+            >
+              {t('site.retryBtn')}
+            </button>
           </div>
         ) : (
           <div className="p-12 text-center border border-dashed border-gold-border/30 rounded-sm bg-surface/50">

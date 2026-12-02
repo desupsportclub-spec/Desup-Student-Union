@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MagnifyingGlass, X } from '@phosphor-icons/react';
@@ -43,6 +43,7 @@ export const News: React.FC = () => {
   const initialCached = getCachedNewsSync();
   const [allNews, setAllNews] = useState<NewsItem[]>(() => initialCached || []);
   const [loading, setLoading] = useState<boolean>(() => !initialCached);
+  const [loadError, setLoadError] = useState<boolean>(false);
   const [displayCount, setDisplayCount] = useState(9);
 
   useEffect(() => {
@@ -65,25 +66,40 @@ export const News: React.FC = () => {
     }
   }, [searchOpen]);
 
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let active = true;
-
-    loadPublishedNews((items) => {
-      if (!active) return;
-      setAllNews(items);
-      setLoading(false);
-    })
-      .catch((err) => {
-        console.warn("Could not load news from Firestore:", err);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
+
+  const fetchNews = useCallback((forceRefresh = false) => {
+    setLoadError(false);
+    if (!getCachedNewsSync() || forceRefresh) {
+      setLoading(true);
+    }
+
+    loadPublishedNews((items) => {
+      if (!mountedRef.current) return;
+      setAllNews(items);
+      setLoading(false);
+      setLoadError(false);
+    }, forceRefresh)
+      .catch((err) => {
+        console.warn('Could not load news from Firestore:', err);
+        if (mountedRef.current && !getCachedNewsSync()) {
+          setLoadError(true);
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    fetchNews(false);
+  }, [fetchNews]);
 
   const filteredNews = useMemo(() => {
     const term = debouncedSearch.trim().toLowerCase();
@@ -307,6 +323,18 @@ export const News: React.FC = () => {
             </LocLink>
             );
           })}
+        </div>
+      ) : loadError && allNews.length === 0 ? (
+        <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+          <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <button
+            type="button"
+            onClick={() => fetchNews(true)}
+            className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            {t('site.retryBtn')}
+          </button>
         </div>
       ) : (
         <div className="p-16 text-center border border-dashed border-gold-border/30 rounded-sm bg-surface/50 space-y-2">

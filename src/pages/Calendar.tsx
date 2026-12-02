@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EventItem } from '../types';
 import {
@@ -24,31 +24,58 @@ import { FallbackLangBadge } from '../components/common/FallbackLangBadge';
 export const CalendarPage: React.FC = () => {
   const { t } = useTranslation();
   const { lang } = useLanguage();
-  const initialEvents = getCachedEventsSync() || [];
+  const cachedInit = getCachedEventsSync();
+  const initialEvents = cachedInit || [];
   const todayStr = getLocalTodayDateKey();
 
   const [events, setEvents] = useState<EventItem[]>(initialEvents);
+  const [loading, setLoading] = useState<boolean>(!cachedInit);
+  const [loadError, setLoadError] = useState<boolean>(false);
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   const [selectedDayEvents, setSelectedDayEvents] = useState<EventItem[]>(() =>
     initialEvents.filter((e) => isEventOnDateKey(e, todayStr))
   );
   const [selectedDayStr, setSelectedDayStr] = useState<string>(todayStr);
 
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let active = true;
-    loadPublishedEvents((list) => {
-      if (!active) return;
-      setEvents(list);
-      setSelectedDayEvents((prev) =>
-        prev.length > 0 ? prev : list.filter((e) => isEventOnDateKey(e, todayStr))
-      );
-    }).catch((err) => {
-      console.warn('Could not fetch events:', err);
-    });
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, [todayStr]);
+  }, []);
+
+  const fetchEvents = useCallback(
+    (forceRefresh = false) => {
+      setLoadError(false);
+      if (!getCachedEventsSync() || forceRefresh) {
+        setLoading(true);
+      }
+      loadPublishedEvents((list) => {
+        if (!mountedRef.current) return;
+        setEvents(list);
+        setSelectedDayEvents((prev) =>
+          prev.length > 0 ? prev : list.filter((e) => isEventOnDateKey(e, todayStr))
+        );
+        setLoading(false);
+        setLoadError(false);
+      }, forceRefresh)
+        .catch((err) => {
+          console.warn('Could not fetch events:', err);
+          if (mountedRef.current && !getCachedEventsSync()) {
+            setLoadError(true);
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current) setLoading(false);
+        });
+    },
+    [todayStr]
+  );
+
+  useEffect(() => {
+    fetchEvents(false);
+  }, [fetchEvents]);
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth();
@@ -131,6 +158,20 @@ export const CalendarPage: React.FC = () => {
           {t('calendar.title')}
         </h1>
       </div>
+
+      {!loading && loadError && events.length === 0 && (
+        <div className="p-8 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+          <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <button
+            type="button"
+            onClick={() => fetchEvents(true)}
+            className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            {t('site.retryBtn')}
+          </button>
+        </div>
+      )}
 
       {/* มุมมองเดสก์ท็อป: ตารางปฏิทิน 8 คอลัมน์ + รายละเอียดวันที่เลือก 4 คอลัมน์ */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8">

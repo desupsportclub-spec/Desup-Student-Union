@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { doc, updateDoc, increment } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -24,6 +24,7 @@ export const Downloads: React.FC = () => {
   const [downloads, setDownloads] = useState<DownloadItem[]>(initialDownloads || []);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(!initialDownloads);
+  const [loadError, setLoadError] = useState(false);
 
   const [previewItem, setPreviewItem] = useState<DownloadItem | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
@@ -33,24 +34,39 @@ export const Downloads: React.FC = () => {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const pdfFrameRef = useRef<HTMLIFrameElement>(null);
 
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let active = true;
-    loadDownloads((list) => {
-      if (!active) return;
-      setDownloads(list);
-      setLoading(false);
-    })
-      .catch((err) => {
-        console.warn('Could not load downloads:', err);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
+
+  const fetchDownloads = useCallback((forceRefresh = false) => {
+    setLoadError(false);
+    if (!getCachedDownloadsSync() || forceRefresh) {
+      setLoading(true);
+    }
+    loadDownloads((list) => {
+      if (!mountedRef.current) return;
+      setDownloads(list);
+      setLoading(false);
+      setLoadError(false);
+    }, forceRefresh)
+      .catch((err) => {
+        console.warn('Could not load downloads:', err);
+        if (mountedRef.current && !getCachedDownloadsSync()) {
+          setLoadError(true);
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    fetchDownloads(false);
+  }, [fetchDownloads]);
 
   useEffect(() => {
     return () => {
@@ -299,6 +315,18 @@ export const Downloads: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </div>
+      ) : loadError && downloads.length === 0 ? (
+        <div className="p-12 text-center border border-gold-border/30 rounded-sm bg-surface space-y-3">
+          <p className="font-serif text-lg text-heading">{t('site.loadErrorTitle')}</p>
+          <p className="text-xs text-text-muted max-w-md mx-auto">{t('site.loadErrorDesc')}</p>
+          <button
+            type="button"
+            onClick={() => fetchDownloads(true)}
+            className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+          >
+            {t('site.retryBtn')}
+          </button>
         </div>
       ) : (
         <div className="p-16 text-center border border-dashed border-gold-border/30 rounded-sm bg-surface/50 space-y-2">
