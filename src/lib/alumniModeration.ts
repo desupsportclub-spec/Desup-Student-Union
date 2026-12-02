@@ -3,47 +3,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { collection, doc, getDoc, getDocs, updateDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
-import { invalidatePublicDataCache } from './publicDataService';
+import { OperationType } from './firebase';
+import { handleFirestoreError } from './firebase';
 import { ALUMNI_REQUEST_SLA_DAYS } from '../config/site';
-import { Alumni, AlumniRequestStatus, AlumniRequestType } from '../types';
+import { AlumniRequestStatus, AlumniRequestType } from '../types';
 
 /**
- * Recompute published & consented alumni count for specific cohorts
- * and update `cohorts/{cohortId}.memberCount`.
+ * Deprecated no-op: Cohort headcount (`cohorts/{cohortId}.memberCount`) is managed
+ * manually by admins in AdminCohorts and must not be overwritten by submitted alumni count.
  */
-export async function syncCohortMemberCounts(targetCohortIds: string[]): Promise<void> {
-  const uniqueIds = Array.from(new Set(targetCohortIds.filter(Boolean)));
-  if (uniqueIds.length === 0) return;
-
-  try {
-    const snap = await getDocs(collection(db, 'alumni'));
-    const counts = new Map<string, number>();
-    snap.forEach((d) => {
-      const a = d.data() as Alumni;
-      if (a.published && a.status === 'approved' && a.consent?.publishProfile && a.cohortId) {
-        counts.set(a.cohortId, (counts.get(a.cohortId) || 0) + 1);
-      }
-    });
-
-    const nowISO = new Date().toISOString();
-    await Promise.all(
-      uniqueIds.map(async (cid) => {
-        const cohortRef = doc(db, 'cohorts', cid);
-        const cohortSnap = await getDoc(cohortRef);
-        if (!cohortSnap.exists()) return;
-        const approvedCount = counts.get(cid) || 0;
-        await updateDoc(cohortRef, {
-          memberCount: approvedCount,
-          updatedAt: nowISO,
-        });
-      })
-    );
-    invalidatePublicDataCache('cohorts');
-  } catch (err) {
-    console.warn('Could not sync cohort member count:', err);
-  }
+export async function syncCohortMemberCounts(
+  _targetCohortIds: string[],
+  _precomputedCounts?: Map<string, number>
+): Promise<void> {
+  return;
 }
 
 export const ALUMNI_REQUEST_TYPE_LABELS: Record<AlumniRequestType, string> = {

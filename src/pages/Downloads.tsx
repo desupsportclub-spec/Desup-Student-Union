@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { doc, updateDoc, increment } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -342,9 +343,9 @@ export const Downloads: React.FC = () => {
       {/* หน้าต่างแสดงตัวอย่างเอกสาร PDF */}
       {previewItem && (() => {
         const previewTitleRes = pickL10n(previewItem.title, previewItem.titleEn, lang);
-        return (
-        <div className="fixed inset-0 z-50 bg-anchor-bg-deep/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden">
-          <div className="bg-surface border-2 border-gold rounded-sm w-full max-w-4xl max-h-[95vh] flex flex-col shadow-2xl relative overflow-hidden">
+        const modal = (
+        <div className="fixed inset-0 z-[90] bg-anchor-bg-deep/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overflow-hidden overscroll-contain">
+          <div className="bg-surface border-2 border-gold rounded-sm w-full max-w-4xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] flex flex-col shadow-2xl relative overflow-hidden">
             <CornerBracket position="top-left" />
             <CornerBracket position="top-right" />
             <CornerBracket position="bottom-left" />
@@ -448,6 +449,7 @@ export const Downloads: React.FC = () => {
           </div>
         </div>
         );
+        return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
       })()}
     </div>
   );

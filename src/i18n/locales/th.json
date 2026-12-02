@@ -699,6 +699,7 @@
     "thenLabel": "สมัยเรียน",
     "nowLabel": "ปัจจุบัน",
     "membersCountLabel": "{{count}} คน",
+    "noMemberCountData": "ไม่มีข้อมูล",
     "latestCohortBadge": "รุ่นล่าสุด",
     "searchPlaceholder": "ค้นหาเลขรุ่น ชื่อรุ่น หรือปีการศึกษา...",
     "searchAria": "ค้นหารุ่นศิษย์เก่า",

@@ -4,20 +4,23 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { collection, getDocs, doc } from 'firebase/firestore';
+import { collection, getDocs, getDocsFromCache, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { DownloadItem, FileExtensionType } from '../types';
 import { formatThaiDate } from '../lib/format';
 import { CornerBracket } from '../components/common/Ornament';
 import { saveDownloadWithChunks, deleteDownloadWithChunks, resolveDownloadUrl } from '../lib/downloadStorage';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import { getCachedDownloadsSync, replaceCachedDownloadsList } from '../lib/publicDataService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminEnStatusBadge } from './AdminLangTabs';
 
 export const AdminDownloads: React.FC = () => {
-  const [downloads, setDownloads] = useState<DownloadItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedDownloadsSync();
+  const [downloads, setDownloads] = useState<DownloadItem[]>(() =>
+    initialCached ? [...initialCached].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')) : []
+  );
+  const [loading, setLoading] = useState(!initialCached);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DownloadItem | null>(null);
 
@@ -39,7 +42,23 @@ export const AdminDownloads: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchDownloads = async () => {
-    setLoading(true);
+    let hasShown = downloads.length > 0;
+    if (!hasShown) {
+      try {
+        const cachedSnap = await getDocsFromCache(collection(db, 'downloads'));
+        if (!cachedSnap.empty) {
+          const cachedList: DownloadItem[] = [];
+          cachedSnap.forEach((d) => cachedList.push({ id: d.id, ...d.data() } as DownloadItem));
+          cachedList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setDownloads(cachedList);
+          setLoading(false);
+          hasShown = true;
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+    if (!hasShown) setLoading(true);
     try {
       const snap = await getDocs(collection(db, 'downloads'));
       const list: DownloadItem[] = [];
@@ -48,6 +67,7 @@ export const AdminDownloads: React.FC = () => {
       });
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setDownloads(list);
+      replaceCachedDownloadsList(list);
     } catch (err) {
       console.warn("Could not fetch downloads:", err);
     } finally {
@@ -161,9 +181,20 @@ export const AdminDownloads: React.FC = () => {
       };
 
       await saveDownloadWithChunks(id, meta, (pct) => setUploadProgress(pct));
-      invalidatePublicDataCache('downloads');
+      const savedItem: DownloadItem = {
+        ...meta,
+        id,
+        isChunked: meta.fileUrl.length > 750_000,
+      };
+      if (savedItem.isChunked) savedItem.fileUrl = '';
+      const nextList = (
+        editingItem
+          ? downloads.map((d) => (d.id === id ? savedItem : d))
+          : [savedItem, ...downloads]
+      ).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setDownloads(nextList);
+      replaceCachedDownloadsList(nextList);
       setIsModalOpen(false);
-      await fetchDownloads();
       setSuccessModalTitle(editingItem ? 'แก้ไขเอกสารเรียบร้อยแล้ว' : 'บันทึกและอัปโหลดเอกสารเรียบร้อยแล้ว');
     } catch (err) {
       console.error("Save download failed:", err);
@@ -178,8 +209,9 @@ export const AdminDownloads: React.FC = () => {
     if (!window.confirm(`คุณแน่ใจว่าต้องการลบเอกสาร "${itemTitle}" หรือไม่?`)) return;
     try {
       await deleteDownloadWithChunks(id);
-      invalidatePublicDataCache('downloads');
-      await fetchDownloads();
+      const nextList = downloads.filter((d) => d.id !== id);
+      setDownloads(nextList);
+      replaceCachedDownloadsList(nextList);
       setSuccessModalTitle('ลบเอกสารเรียบร้อยแล้ว');
     } catch (err) {
       console.error("Delete download failed:", err);

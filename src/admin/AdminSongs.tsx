@@ -22,7 +22,10 @@ import { LocalizedField } from '../components/admin/LocalizedField';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { fetchYouTubeOEmbed } from '../components/news/SocialMediaEmbed';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import {
+  getCachedSongsSync,
+  replaceCachedSongsList,
+} from '../lib/publicDataService';
 import { seedSampleSongsData } from '../lib/songsSeed';
 import {
   SONG_CATEGORIES,
@@ -58,8 +61,11 @@ function cleanL10n(val: L10n): L10n | undefined {
 export const AdminSongs: React.FC = () => {
   const { isAdmin } = useAdminAuth();
 
-  const [songs, setSongs] = useState<SongItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialSongs = getCachedSongsSync();
+  const [songs, setSongs] = useState<SongItem[]>(() =>
+    initialSongs ? sortSongItems(initialSongs) : []
+  );
+  const [loading, setLoading] = useState(!initialSongs);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
@@ -117,7 +123,9 @@ export const AdminSongs: React.FC = () => {
       const snap = await getDocs(collection(db, 'songs'));
       const list: SongItem[] = [];
       snap.forEach((d) => list.push({ id: d.id, ...d.data() } as SongItem));
-      setSongs(sortSongItems(list));
+      const sorted = sortSongItems(list);
+      setSongs(sorted);
+      replaceCachedSongsList(sorted);
     } catch (err) {
       console.error('Could not load admin songs:', err);
       if (!hasShown) {
@@ -256,9 +264,16 @@ export const AdminSongs: React.FC = () => {
       batch.set(doc(db, 'songs', id), payload);
       await batch.commit();
 
-      invalidatePublicDataCache('songs');
+      const savedSong = { ...(payload as unknown as SongItem), id };
+      const nextSongs = sortSongItems(
+        (editingItem
+          ? songs.map((s) => (s.id === id ? savedSong : featured && s.featured ? { ...s, featured: false, updatedAt: nowISO } : s))
+          : [...(featured ? songs.map((s) => (s.featured ? { ...s, featured: false, updatedAt: nowISO } : s)) : songs), savedSong]
+        )
+      );
+      setSongs(nextSongs);
+      replaceCachedSongsList(nextSongs);
       setIsModalOpen(false);
-      await fetchSongs(false);
       setSuccessModalTitle(editingItem ? 'อัปเดตบทเพลงเรียบร้อยแล้ว' : 'เพิ่มบทเพลงเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Save song failed:', err);
@@ -290,8 +305,15 @@ export const AdminSongs: React.FC = () => {
         updatedAt: nowISO,
       });
       await batch.commit();
-      invalidatePublicDataCache('songs');
-      await fetchSongs(false);
+      const nextSongs = songs.map((s) =>
+        s.id === item.id
+          ? { ...s, featured: nextFeatured, updatedAt: nowISO }
+          : nextFeatured && s.featured
+          ? { ...s, featured: false, updatedAt: nowISO }
+          : s
+      );
+      setSongs(nextSongs);
+      replaceCachedSongsList(nextSongs);
     } catch (err) {
       console.error('Toggle featured song failed:', err);
     }
@@ -299,15 +321,20 @@ export const AdminSongs: React.FC = () => {
 
   const handleTogglePublished = async (item: SongItem) => {
     if (!item.id) return;
+    const nowISO = new Date().toISOString();
+    const nextPublished = !item.published;
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'songs', item.id), {
-        published: !item.published,
-        updatedAt: new Date().toISOString(),
+        published: nextPublished,
+        updatedAt: nowISO,
       });
       await batch.commit();
-      invalidatePublicDataCache('songs');
-      await fetchSongs(false);
+      const nextSongs = songs.map((s) =>
+        s.id === item.id ? { ...s, published: nextPublished, updatedAt: nowISO } : s
+      );
+      setSongs(nextSongs);
+      replaceCachedSongsList(nextSongs);
     } catch (err) {
       console.error('Toggle song publish failed:', err);
     }
@@ -332,8 +359,17 @@ export const AdminSongs: React.FC = () => {
       batch.update(doc(db, 'songs', current.id), { order: resolvedB, updatedAt: nowISO });
       batch.update(doc(db, 'songs', target.id), { order: resolvedA, updatedAt: nowISO });
       await batch.commit();
-      invalidatePublicDataCache('songs');
-      await fetchSongs(false);
+      const nextSongs = sortSongItems(
+        songs.map((s) =>
+          s.id === current.id
+            ? { ...s, order: resolvedB, updatedAt: nowISO }
+            : s.id === target.id
+            ? { ...s, order: resolvedA, updatedAt: nowISO }
+            : s
+        )
+      );
+      setSongs(nextSongs);
+      replaceCachedSongsList(nextSongs);
     } catch (err) {
       console.error('Reorder songs failed:', err);
     }
@@ -344,9 +380,10 @@ export const AdminSongs: React.FC = () => {
     setSaving(true);
     try {
       await deleteDoc(doc(db, 'songs', id));
-      invalidatePublicDataCache('songs');
+      const nextSongs = songs.filter((s) => s.id !== id);
+      setSongs(nextSongs);
+      replaceCachedSongsList(nextSongs);
       setDeleteTarget(null);
-      await fetchSongs(false);
       setSuccessModalTitle('ลบบทเพลงเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Delete song failed:', err);

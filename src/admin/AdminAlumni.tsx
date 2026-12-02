@@ -30,7 +30,6 @@ import {
   normalizeClassroomTag,
   sortClassrooms,
 } from '../lib/alumniUtils';
-import { syncCohortMemberCounts } from '../lib/alumniModeration';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 
 function sortAlumniItems(items: Alumni[]): Alumni[] {
@@ -355,9 +354,6 @@ export const AdminAlumni: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const syncCohortMemberCount = async (targetCohortIds: string[]) => {
-    await syncCohortMemberCounts(targetCohortIds);
-  };
 
   const buildL10n = (thVal: string, enVal?: string): L10n => {
     const cleanTh = thVal.trim();
@@ -467,11 +463,16 @@ export const AdminAlumni: React.FC = () => {
       }
 
       await setDoc(doc(db, 'alumni', id), payload);
-      await syncCohortMemberCount([cohortId, editingItem?.cohortId || '']);
+      const savedItem = { ...(payload as unknown as Alumni), id };
+      const nextAlumni = sortAlumniItems(
+        editingItem
+          ? alumniList.map((a) => (a.id === id ? savedItem : a))
+          : [...alumniList, savedItem]
+      );
+      setAlumniList(nextAlumni);
       invalidatePublicDataCache('alumni');
 
       setIsModalOpen(false);
-      await fetchData(false);
       setSuccessModalTitle(editingItem ? 'อัปเดตข้อมูลศิษย์เก่าเรียบร้อยแล้ว' : 'เพิ่มข้อมูลศิษย์เก่าเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Save alumni failed:', err);
@@ -486,14 +487,18 @@ export const AdminAlumni: React.FC = () => {
     if (!item.published && (item.status !== 'approved' || !item.consent?.publishProfile)) {
       return;
     }
+    const nextPublished = !item.published;
+    const nowISO = new Date().toISOString();
     try {
       await updateDoc(doc(db, 'alumni', item.id), {
-        published: !item.published,
-        updatedAt: new Date().toISOString(),
+        published: nextPublished,
+        updatedAt: nowISO,
       });
-      await syncCohortMemberCount([item.cohortId]);
+      const nextAlumni = alumniList.map((a) =>
+        a.id === item.id ? { ...a, published: nextPublished, updatedAt: nowISO } : a
+      );
+      setAlumniList(nextAlumni);
       invalidatePublicDataCache('alumni');
-      await fetchData(false);
     } catch (err) {
       console.error('Toggle alumni publish failed:', err);
     }
@@ -503,11 +508,11 @@ export const AdminAlumni: React.FC = () => {
     setSaving(true);
     try {
       await deleteDoc(doc(db, 'alumni', target.id));
-      await deleteDoc(doc(db, 'alumni_private', target.id)).catch(() => {});
-      await syncCohortMemberCount([target.cohortId]);
+      void deleteDoc(doc(db, 'alumni_private', target.id)).catch(() => {});
+      const nextAlumni = alumniList.filter((a) => a.id !== target.id);
+      setAlumniList(nextAlumni);
       invalidatePublicDataCache('alumni');
       setDeleteTarget(null);
-      await fetchData(false);
       setSuccessModalTitle('ลบข้อมูลศิษย์เก่าเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Delete alumni failed:', err);
@@ -523,33 +528,43 @@ export const AdminAlumni: React.FC = () => {
     setOptimizingImages(true);
     let updatedCount = 0;
     const nowISO = new Date().toISOString();
+    const optimizedMap = new Map<string, { photoThen?: ImageAsset; photoNow?: ImageAsset }>();
 
     try {
       for (const item of oversizedAlumni) {
         if (!item.id) continue;
         const updates: Record<string, unknown> = { updatedAt: nowISO };
+        const patch: { photoThen?: ImageAsset; photoNow?: ImageAsset } = {};
 
         if (item.photoThen?.url?.startsWith('data:image/') && item.photoThen.url.length > 240_000) {
-          updates.photoThen = await recompressDataUrl(item.photoThen.url, {
+          const nextThen = await recompressDataUrl(item.photoThen.url, {
             maxDimension: 720,
             maxSizeMB: 0.16,
             alt: item.photoThen.alt || '',
           });
+          updates.photoThen = nextThen;
+          patch.photoThen = nextThen;
         }
         if (item.photoNow?.url?.startsWith('data:image/') && item.photoNow.url.length > 240_000) {
-          updates.photoNow = await recompressDataUrl(item.photoNow.url, {
+          const nextNow = await recompressDataUrl(item.photoNow.url, {
             maxDimension: 720,
             maxSizeMB: 0.16,
             alt: item.photoNow.alt || '',
           });
+          updates.photoNow = nextNow;
+          patch.photoNow = nextNow;
         }
 
         await updateDoc(doc(db, 'alumni', item.id), updates);
+        optimizedMap.set(item.id, patch);
         updatedCount += 1;
       }
 
+      const nextAlumni = alumniList.map((a) =>
+        a.id && optimizedMap.has(a.id) ? { ...a, ...optimizedMap.get(a.id)!, updatedAt: nowISO } : a
+      );
+      setAlumniList(nextAlumni);
       invalidatePublicDataCache('alumni');
-      await fetchData(false);
       if (updatedCount > 0) {
         setSuccessModalTitle(`บีบอัดรูปภาพศิษย์เก่า ${updatedCount} รายการเรียบร้อยแล้ว`);
       }

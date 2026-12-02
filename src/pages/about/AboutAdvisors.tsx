@@ -15,8 +15,8 @@ import {
 } from '../../components/common/Ornament';
 import { SeoHead } from '../../components/common/SeoHead';
 import {
-  getCachedPeopleSync,
-  loadPeopleList,
+  getCachedPeopleByRoleSync,
+  loadPeopleByRole,
   prefetchPersonProfile,
 } from '../../lib/publicDataService';
 import { resolveAdvisorType } from '../../lib/personProfileUtils';
@@ -45,7 +45,7 @@ export const AboutAdvisors: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const initialPeople = getCachedPeopleSync();
+  const initialPeople = getCachedPeopleByRoleSync('advisor');
   const [advisors, setAdvisors] = useState<PersonItem[]>(
     initialPeople ? filterAdvisors(initialPeople) : []
   );
@@ -64,18 +64,22 @@ export const AboutAdvisors: React.FC = () => {
 
   const fetchAdvisors = useCallback((forceRefresh = false) => {
     setLoadError(false);
-    if (!getCachedPeopleSync() || forceRefresh) {
+    if (!getCachedPeopleByRoleSync('advisor') || forceRefresh) {
       setLoading(true);
     }
-    loadPeopleList((list) => {
-      if (!mountedRef.current) return;
-      setAdvisors(filterAdvisors(list));
-      setLoading(false);
-      setLoadError(false);
-    }, forceRefresh)
+    loadPeopleByRole(
+      'advisor',
+      (list) => {
+        if (!mountedRef.current) return;
+        setAdvisors(filterAdvisors(list));
+        setLoading(false);
+        setLoadError(false);
+      },
+      forceRefresh
+    )
       .catch((err) => {
         console.warn('Could not load advisors:', err);
-        if (mountedRef.current && !getCachedPeopleSync()) {
+        if (mountedRef.current && !getCachedPeopleByRoleSync('advisor')) {
           setLoadError(true);
         }
       })

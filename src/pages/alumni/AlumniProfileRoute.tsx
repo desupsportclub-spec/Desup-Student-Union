@@ -4,6 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -115,16 +116,18 @@ export const AlumniProfileRoute: React.FC = () => {
   }, [fetchProfile]);
 
   const handleCloseModal = () => {
-    navigate(localize(`/alumni/${cohortId}`));
+    navigate(localize(`/alumni/${cohortId}`), { state: { preserveScroll: true } });
   };
 
-  // Focus management, Focus Trap & Escape handler in Modal mode
+  // Focus management, Focus Trap, html+body scroll lock & Escape handler in Modal mode
   useEffect(() => {
     if (!isModalMode) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
 
-    const prevOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
 
     const focusTimer = window.setTimeout(() => {
       closeBtnRef.current?.focus();
@@ -158,7 +161,8 @@ export const AlumniProfileRoute: React.FC = () => {
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       previousFocusRef.current?.focus?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -172,10 +176,11 @@ export const AlumniProfileRoute: React.FC = () => {
     : t('seo.pages.alumniProfile.title');
 
   if (isModalMode) {
-    return (
+    const modalContent = (
       <AnimatePresence>
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+          data-lenis-prevent
+          className="fixed inset-0 z-[90] flex items-center justify-center p-2.5 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label={`${t('alumni.profileModalAria')}: ${fullName}`}
@@ -204,17 +209,18 @@ export const AlumniProfileRoute: React.FC = () => {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{
-              duration: prefersReduced ? 0 : 0.5,
+              duration: prefersReduced ? 0 : 0.35,
               ease: [0.22, 1, 0.36, 1],
             }}
-            className="relative z-10 w-full max-w-2xl bg-surface border border-gold-border/50 rounded-sm shadow-2xl p-5 sm:p-8 my-auto max-h-[90vh] overflow-y-auto"
+            className="relative z-10 w-full max-w-2xl bg-surface border border-gold-border/50 rounded-sm shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-hidden"
           >
             <CornerBracket position="top-left" />
             <CornerBracket position="top-right" />
             <CornerBracket position="bottom-left" />
             <CornerBracket position="bottom-right" />
 
-            <div className="flex items-center justify-between gap-3 pb-4 mb-5 border-b border-gold-border/20">
+            {/* Sticky Modal Header */}
+            <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3.5 sm:px-8 sm:pt-6 sm:pb-4 border-b border-gold-border/20 bg-surface">
               <SectionEyebrow
                 enText={t('alumni.eyebrowEn')}
                 thText={t('alumni.profileModalAria')}
@@ -230,58 +236,66 @@ export const AlumniProfileRoute: React.FC = () => {
               </button>
             </div>
 
-            {loading ? (
-              <div className="py-12 text-center text-xs text-text-muted">
-                {t('site.loading')}
-              </div>
-            ) : alumni ? (
-              <AlumniProfileContent alumni={alumni} cohort={cohort} />
-            ) : loadError ? (
-              <div className="py-10 text-center space-y-3">
-                <h2 className="font-serif text-xl font-semibold text-heading">
-                  {t('site.loadErrorTitle')}
-                </h2>
-                <p className="text-xs text-text-muted max-w-md mx-auto">
-                  {t('site.loadErrorDesc')}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => fetchProfile(true)}
-                    className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
-                  >
-                    {t('site.retryBtn')}
-                  </button>
+            {/* Scrollable Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] px-4 py-5 sm:px-8 sm:py-6">
+              {loading ? (
+                <div className="py-12 text-center text-xs text-text-muted">
+                  {t('site.loading')}
+                </div>
+              ) : alumni ? (
+                <AlumniProfileContent alumni={alumni} cohort={cohort} />
+              ) : loadError ? (
+                <div className="py-10 text-center space-y-3">
+                  <h2 className="font-serif text-xl font-semibold text-heading">
+                    {t('site.loadErrorTitle')}
+                  </h2>
+                  <p className="text-xs text-text-muted max-w-md mx-auto">
+                    {t('site.loadErrorDesc')}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => fetchProfile(true)}
+                      className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer"
+                    >
+                      {t('site.retryBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCloseModal}
+                      className="px-5 py-2 border border-gold text-heading text-xs font-medium rounded-sm hover:bg-brand-soft transition-colors cursor-pointer"
+                    >
+                      {t('alumni.backToCohort')}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-10 text-center space-y-3">
+                  <h2 className="font-serif text-xl font-semibold text-heading">
+                    {t('alumni.profileNotFoundTitle')}
+                  </h2>
+                  <p className="text-xs text-text-muted max-w-md mx-auto">
+                    {t('alumni.profileNotFoundDesc')}
+                  </p>
                   <button
                     type="button"
                     onClick={handleCloseModal}
-                    className="px-5 py-2 border border-gold text-heading text-xs font-medium rounded-sm hover:bg-brand-soft transition-colors cursor-pointer"
+                    className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors"
                   >
                     {t('alumni.backToCohort')}
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div className="py-10 text-center space-y-3">
-                <h2 className="font-serif text-xl font-semibold text-heading">
-                  {t('alumni.profileNotFoundTitle')}
-                </h2>
-                <p className="text-xs text-text-muted max-w-md mx-auto">
-                  {t('alumni.profileNotFoundDesc')}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleCloseModal}
-                  className="px-5 py-2 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors"
-                >
-                  {t('alumni.backToCohort')}
-                </button>
-              </div>
-            )}
+              )}
+            </div>
           </motion.div>
         </div>
       </AnimatePresence>
     );
+
+    if (typeof document !== 'undefined') {
+      return createPortal(modalContent, document.body);
+    }
+    return modalContent;
   }
 
   // Direct URL visit: Full-page View

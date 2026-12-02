@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { collection, getDocs, doc, getDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, getDocsFromCache, doc, getDoc, getDocFromCache, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { ComplaintItem, ComplaintStatus, PublicReply, ComplaintPrivateContact, ComplaintPrivateAttachment } from '../types';
 import { formatThaiDateTime, formatThaiDate } from '../lib/format';
@@ -36,8 +36,29 @@ export const AdminComplaints: React.FC = () => {
 
   const getComplaintDocId = (item: ComplaintItem) => item.id || item.trackingCode;
 
+  const prevPendingCountRef = useRef<number | null>(null);
+
   const fetchComplaints = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+    let hydratedFromCache = false;
+    if (!silent) {
+      try {
+        const cachedSnap = await getDocsFromCache(collection(db, 'complaints'));
+        if (!cachedSnap.empty) {
+          const cachedList: ComplaintItem[] = [];
+          cachedSnap.forEach((d) => {
+            cachedList.push({ id: d.id, ...d.data() } as ComplaintItem);
+          });
+          cachedList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setComplaints(cachedList);
+          setLoading(false);
+          hydratedFromCache = true;
+        }
+      } catch {
+        // Cache miss
+      }
+      if (!hydratedFromCache) setLoading(true);
+    }
+
     try {
       const snap = await getDocs(collection(db, 'complaints'));
       const list: ComplaintItem[] = [];
@@ -58,9 +79,14 @@ export const AdminComplaints: React.FC = () => {
     void fetchComplaints(false);
   }, [fetchComplaints]);
 
-  // Silently refresh list if live pending count updates while viewing complaints page
+  // Silently refresh list only when live pending count actually changes after mount
   useEffect(() => {
-    if (!loading) {
+    if (prevPendingCountRef.current === null) {
+      prevPendingCountRef.current = pendingCount;
+      return;
+    }
+    if (prevPendingCountRef.current !== pendingCount) {
+      prevPendingCountRef.current = pendingCount;
       void fetchComplaints(true);
     }
   }, [pendingCount, fetchComplaints]);
@@ -73,22 +99,30 @@ export const AdminComplaints: React.FC = () => {
     setReplyText('');
     setErrorMsg(null);
 
-    try {
-      const contactSnap = await getDoc(doc(db, 'complaints', docId, 'private', 'contact'));
-      if (contactSnap.exists()) {
-        setPrivateContact(contactSnap.data() as ComplaintPrivateContact);
-      }
-    } catch {
-      // Ignore
-    }
+    const contactRef = doc(db, 'complaints', docId, 'private', 'contact');
+    const attachRef = doc(db, 'complaints', docId, 'private', 'attachments');
 
-    try {
-      const attachSnap = await getDoc(doc(db, 'complaints', docId, 'private', 'attachments'));
-      if (attachSnap.exists()) {
-        setPrivateAttachments(attachSnap.data() as ComplaintPrivateAttachment);
+    // Hydrate from cache immediately if available
+    void Promise.allSettled([getDocFromCache(contactRef), getDocFromCache(attachRef)]).then(
+      ([cachedContactRes, cachedAttachRes]) => {
+        if (cachedContactRes.status === 'fulfilled' && cachedContactRes.value.exists()) {
+          setPrivateContact(cachedContactRes.value.data() as ComplaintPrivateContact);
+        }
+        if (cachedAttachRes.status === 'fulfilled' && cachedAttachRes.value.exists()) {
+          setPrivateAttachments(cachedAttachRes.value.data() as ComplaintPrivateAttachment);
+        }
       }
-    } catch {
-      // Ignore
+    );
+
+    const [contactRes, attachRes] = await Promise.allSettled([
+      getDoc(contactRef),
+      getDoc(attachRef),
+    ]);
+    if (contactRes.status === 'fulfilled' && contactRes.value.exists()) {
+      setPrivateContact(contactRes.value.data() as ComplaintPrivateContact);
+    }
+    if (attachRes.status === 'fulfilled' && attachRes.value.exists()) {
+      setPrivateAttachments(attachRes.value.data() as ComplaintPrivateAttachment);
     }
   }, []);
 
@@ -178,17 +212,11 @@ export const AdminComplaints: React.FC = () => {
     setUpdating(true);
     setErrorMsg(null);
     try {
-      // Remove private subcollection docs first (ignore if they don't exist)
-      try {
-        await deleteDoc(doc(db, 'complaints', docId, 'private', 'contact'));
-      } catch {
-        // Ignore
-      }
-      try {
-        await deleteDoc(doc(db, 'complaints', docId, 'private', 'attachments'));
-      } catch {
-        // Ignore
-      }
+      // Remove private subcollection docs in parallel first (ignore if they don't exist)
+      await Promise.allSettled([
+        deleteDoc(doc(db, 'complaints', docId, 'private', 'contact')),
+        deleteDoc(doc(db, 'complaints', docId, 'private', 'attachments')),
+      ]);
 
       await deleteDoc(doc(db, 'complaints', docId));
       setComplaints(prev => {

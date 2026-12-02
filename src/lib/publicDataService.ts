@@ -67,6 +67,7 @@ import {
   BannerItem,
   EventItem,
   PersonItem,
+  PersonRole,
   PersonProfile,
   PersonProfileMedia,
   ImageAsset,
@@ -76,7 +77,7 @@ import {
   SongItem,
 } from '../types';
 
-const CACHE_TTL_MS = 60_000; // 1 minute fresh window before background refresh
+const CACHE_TTL_MS = 120_000; // 2 minutes fresh window before background refresh
 
 interface CacheEntry<T> {
   data: T;
@@ -95,6 +96,9 @@ let eventsInFlight: Promise<EventItem[]> | null = null;
 
 let peopleCache: CacheEntry<PersonItem[]> | null = null;
 let peopleInFlight: Promise<PersonItem[]> | null = null;
+
+const rolePeopleCache = new Map<PersonRole, CacheEntry<PersonItem[]>>();
+const rolePeopleInFlight = new Map<PersonRole, Promise<PersonItem[]>>();
 
 let presidentCandidatesCache: CacheEntry<PersonItem[]> | null = null;
 let presidentCandidatesInFlight: Promise<PersonItem[]> | null = null;
@@ -174,6 +178,16 @@ export function getCachedEventsSync(): EventItem[] | null {
 
 export function getCachedPeopleSync(): PersonItem[] | null {
   return peopleCache?.data ?? null;
+}
+
+export function getCachedPeopleByRoleSync(role: PersonRole): PersonItem[] | null {
+  if (peopleCache) {
+    return peopleCache.data.filter((p) => p.role === role);
+  }
+  if (role === 'president' && presidentCandidatesCache) {
+    return presidentCandidatesCache.data;
+  }
+  return rolePeopleCache.get(role)?.data ?? null;
 }
 
 export function getCachedPresidentCandidatesSync(): PersonItem[] | null {
@@ -601,7 +615,16 @@ async function fetchFreshPeople(onUpdate?: (items: PersonItem[]) => void): Promi
 
     const sig = buildPeopleSignature(list);
     const changed = !peopleCache || peopleCache.signature !== sig;
-    peopleCache = { data: list, signature: sig, fetchedAt: Date.now() };
+    const nowTs = Date.now();
+    peopleCache = { data: list, signature: sig, fetchedAt: nowTs };
+    (['board', 'advisor', 'president'] as PersonRole[]).forEach((r) => {
+      const roleList = list.filter((p) => p.role === r);
+      rolePeopleCache.set(r, {
+        data: roleList,
+        signature: buildPeopleSignature(roleList),
+        fetchedAt: nowTs,
+      });
+    });
     if (changed) onUpdate?.(list);
     return list;
   })();
@@ -610,6 +633,93 @@ async function fetchFreshPeople(onUpdate?: (items: PersonItem[]) => void): Promi
     return await peopleInFlight;
   } finally {
     peopleInFlight = null;
+  }
+}
+
+/**
+ * Fetch people filtered by a single role (e.g. 'advisor' or 'board'), avoiding
+ * downloading unrelated roles or archived documents on cold page loads.
+ */
+export async function loadPeopleByRole(
+  role: PersonRole,
+  onUpdate?: (items: PersonItem[]) => void,
+  forceRefresh = false
+): Promise<PersonItem[]> {
+  const now = Date.now();
+
+  if (!forceRefresh && peopleCache) {
+    const filtered = peopleCache.data.filter((p) => p.role === role);
+    onUpdate?.(filtered);
+    if (now - peopleCache.fetchedAt < CACHE_TTL_MS) {
+      return filtered;
+    }
+  }
+
+  const cachedRole = rolePeopleCache.get(role);
+  if (!forceRefresh && cachedRole) {
+    onUpdate?.(cachedRole.data);
+    if (now - cachedRole.fetchedAt < CACHE_TTL_MS) {
+      return cachedRole.data;
+    }
+    void fetchFreshPeopleByRole(role, onUpdate);
+    return cachedRole.data;
+  }
+
+  return fetchFreshPeopleByRole(role, onUpdate);
+}
+
+async function fetchFreshPeopleByRole(
+  role: PersonRole,
+  onUpdate?: (items: PersonItem[]) => void
+): Promise<PersonItem[]> {
+  const existing = rolePeopleInFlight.get(role);
+  if (existing) {
+    const res = await existing;
+    onUpdate?.(res);
+    return res;
+  }
+
+  const roleQuery = query(collection(db, 'people'), where('role', '==', role));
+  const req = (async () => {
+    const current = rolePeopleCache.get(role);
+    if (!current && onUpdate) {
+      try {
+        const cachedSnap = await getDocsFromCache(roleQuery);
+        if (!cachedSnap.empty) {
+          const list: PersonItem[] = [];
+          cachedSnap.forEach((d) => list.push({ id: d.id, ...d.data() } as PersonItem));
+          rolePeopleCache.set(role, {
+            data: list,
+            signature: buildPeopleSignature(list),
+            fetchedAt: 0,
+          });
+          onUpdate(list);
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+
+    const snap = await getDocsResilient(roleQuery);
+    const list: PersonItem[] = [];
+    snap.forEach((d) => list.push({ id: d.id, ...d.data() } as PersonItem));
+
+    const sig = buildPeopleSignature(list);
+    const prev = rolePeopleCache.get(role);
+    const changed = !prev || prev.signature !== sig;
+    rolePeopleCache.set(role, { data: list, signature: sig, fetchedAt: Date.now() });
+    if (role === 'president') {
+      presidentCandidatesCache = { data: list, signature: sig, fetchedAt: Date.now() };
+    }
+    if (changed) onUpdate?.(list);
+    return list;
+  })();
+
+  rolePeopleInFlight.set(role, req);
+  try {
+    return await req;
+  } finally {
+    rolePeopleInFlight.delete(role);
   }
 }
 
@@ -1076,11 +1186,10 @@ function sanitizePublicPersonProfile(raw: PersonProfile): PersonProfile | null {
   };
 }
 
-async function hydrateProfileMedia(
-  personId: string,
+function applyMediaSnapshotToProfile(
   profile: PersonProfile | null,
-  fromCacheOnly = false
-): Promise<PersonProfile | null> {
+  mediaSnap: QuerySnapshot<DocumentData> | null
+): PersonProfile | null {
   if (!profile) return null;
   const photoIds = Array.isArray(profile.galleryPhotoIds)
     ? profile.galleryPhotoIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
@@ -1092,57 +1201,51 @@ async function hydrateProfileMedia(
     Array.isArray(profile.career) &&
     profile.career.some((c) => Boolean(c.photoMediaId));
 
-  if (photoIds.length === 0 && !hasAchievementPhotos && !hasCareerPhotos) return profile;
-
-  try {
-    const mediaCol = collection(db, 'peopleProfiles', personId, 'media');
-    const snap = fromCacheOnly
-      ? await getDocsFromCache(mediaCol)
-      : await getDocsResilient(mediaCol);
-    const mediaMap = new Map<string, ImageAsset>();
-    const mediaByAchievementId = new Map<string, ImageAsset>();
-    const mediaByCareerId = new Map<string, ImageAsset>();
-    snap.forEach((d) => {
-      const m = d.data() as PersonProfileMedia;
-      if (m.photo?.url) {
-        mediaMap.set(d.id, m.photo);
-        if (m.achievementId && !mediaByAchievementId.has(m.achievementId)) {
-          mediaByAchievementId.set(m.achievementId, m.photo);
-        }
-        if (m.careerId && !mediaByCareerId.has(m.careerId)) {
-          mediaByCareerId.set(m.careerId, m.photo);
-        }
-      }
-    });
-
-    const galleryPhotos = photoIds
-      .slice(0, 8)
-      .map((id) => mediaMap.get(id))
-      .filter((img): img is ImageAsset => Boolean(img?.url));
-
-    const hydratedCareer = profile.career.map((entry) => {
-      const careerPhoto =
-        (entry.photoMediaId ? mediaMap.get(entry.photoMediaId) : undefined) ||
-        mediaByCareerId.get(entry.id);
-      return careerPhoto?.url ? { ...entry, photo: careerPhoto } : entry;
-    });
-
-    const hydratedAchievements = profile.achievements.map((ach) => {
-      const achPhoto =
-        (ach.photoMediaId ? mediaMap.get(ach.photoMediaId) : undefined) ||
-        mediaByAchievementId.get(ach.id);
-      return achPhoto?.url ? { ...ach, photo: achPhoto } : ach;
-    });
-
-    return {
-      ...profile,
-      ...(galleryPhotos.length > 0 ? { galleryPhotos } : {}),
-      career: hydratedCareer,
-      achievements: hydratedAchievements,
-    };
-  } catch {
+  if ((photoIds.length === 0 && !hasAchievementPhotos && !hasCareerPhotos) || !mediaSnap) {
     return profile;
   }
+
+  const mediaMap = new Map<string, ImageAsset>();
+  const mediaByAchievementId = new Map<string, ImageAsset>();
+  const mediaByCareerId = new Map<string, ImageAsset>();
+  mediaSnap.forEach((d) => {
+    const m = d.data() as PersonProfileMedia;
+    if (m.photo?.url) {
+      mediaMap.set(d.id, m.photo);
+      if (m.achievementId && !mediaByAchievementId.has(m.achievementId)) {
+        mediaByAchievementId.set(m.achievementId, m.photo);
+      }
+      if (m.careerId && !mediaByCareerId.has(m.careerId)) {
+        mediaByCareerId.set(m.careerId, m.photo);
+      }
+    }
+  });
+
+  const galleryPhotos = photoIds
+    .slice(0, 8)
+    .map((id) => mediaMap.get(id))
+    .filter((img): img is ImageAsset => Boolean(img?.url));
+
+  const hydratedCareer = profile.career.map((entry) => {
+    const careerPhoto =
+      (entry.photoMediaId ? mediaMap.get(entry.photoMediaId) : undefined) ||
+      mediaByCareerId.get(entry.id);
+    return careerPhoto?.url ? { ...entry, photo: careerPhoto } : entry;
+  });
+
+  const hydratedAchievements = profile.achievements.map((ach) => {
+    const achPhoto =
+      (ach.photoMediaId ? mediaMap.get(ach.photoMediaId) : undefined) ||
+      mediaByAchievementId.get(ach.id);
+    return achPhoto?.url ? { ...ach, photo: achPhoto } : ach;
+  });
+
+  return {
+    ...profile,
+    ...(galleryPhotos.length > 0 ? { galleryPhotos } : {}),
+    career: hydratedCareer,
+    achievements: hydratedAchievements,
+  };
 }
 
 function buildPersonProfileSignature(profile: PersonProfile | null): string {
@@ -1167,7 +1270,7 @@ function buildPersonProfileSignature(profile: PersonProfile | null): string {
 
 /**
  * Fetch a single public PersonProfile by personId with memory cache,
- * IndexedDB cache-first hydration, SWR background refresh, and consent gate enforcement.
+ * parallel IndexedDB cache-first hydration, parallel profile+media fetch, and consent gate enforcement.
  */
 export async function loadPersonProfile(
   personId: string,
@@ -1205,18 +1308,24 @@ async function fetchFreshPersonProfile(
   }
 
   const profileRef = doc(db, 'peopleProfiles', personId);
+  const mediaCol = collection(db, 'peopleProfiles', personId, 'media');
 
   const req = (async () => {
     const prevCache = personProfileCache.get(personId);
     if (!prevCache && onUpdate) {
       try {
-        const cachedDoc = await getDocFromCache(profileRef);
-        if (cachedDoc.exists()) {
+        const [cachedProfileRes, cachedMediaRes] = await Promise.allSettled([
+          getDocFromCache(profileRef),
+          getDocsFromCache(mediaCol),
+        ]);
+        if (cachedProfileRes.status === 'fulfilled' && cachedProfileRes.value.exists()) {
           const sanitized = sanitizePublicPersonProfile({
-            personId: cachedDoc.id,
-            ...cachedDoc.data(),
+            personId: cachedProfileRes.value.id,
+            ...cachedProfileRes.value.data(),
           } as PersonProfile);
-          const hydratedCached = await hydrateProfileMedia(personId, sanitized, true);
+          const mediaSnap =
+            cachedMediaRes.status === 'fulfilled' ? cachedMediaRes.value : null;
+          const hydratedCached = applyMediaSnapshotToProfile(sanitized, mediaSnap);
           personProfileCache.set(personId, {
             data: hydratedCached,
             signature: buildPersonProfileSignature(hydratedCached),
@@ -1229,14 +1338,25 @@ async function fetchFreshPersonProfile(
       }
     }
 
-    const snap = await getDocResilient(profileRef);
+    // Fetch profile document and media subcollection in parallel (1 network round-trip instead of 2)
+    const [profileRes, mediaRes] = await Promise.allSettled([
+      getDocResilient(profileRef),
+      getDocsResilient(mediaCol),
+    ]);
+
+    if (profileRes.status === 'rejected') {
+      throw profileRes.reason;
+    }
+
+    const snap = profileRes.value;
     const sanitizedFresh = snap.exists()
       ? sanitizePublicPersonProfile({
           personId: snap.id,
           ...snap.data(),
         } as PersonProfile)
       : null;
-    const fresh = await hydrateProfileMedia(personId, sanitizedFresh, false);
+    const mediaSnap = mediaRes.status === 'fulfilled' ? mediaRes.value : null;
+    const fresh = applyMediaSnapshotToProfile(sanitizedFresh, mediaSnap);
 
     const sig = buildPersonProfileSignature(fresh);
     const prev = personProfileCache.get(personId);
@@ -1263,6 +1383,102 @@ export function prefetchPersonProfile(personId?: string): void {
   void loadPersonProfile(personId).catch(() => {});
 }
 
+// ============================================================================
+// Direct Cache Patching Helpers (keep public & admin views in sync without re-fetching)
+// ============================================================================
+
+export function replaceCachedPeopleList(list: PersonItem[]): void {
+  const nowTs = Date.now();
+  peopleCache = {
+    data: list,
+    signature: buildPeopleSignature(list),
+    fetchedAt: nowTs,
+  };
+  (['board', 'advisor', 'president'] as PersonRole[]).forEach((r) => {
+    const filtered = list.filter((p) => p.role === r);
+    rolePeopleCache.set(r, {
+      data: filtered,
+      signature: buildPeopleSignature(filtered),
+      fetchedAt: nowTs,
+    });
+    if (r === 'president') {
+      presidentCandidatesCache = {
+        data: filtered,
+        signature: buildPeopleSignature(filtered),
+        fetchedAt: nowTs,
+      };
+    }
+  });
+}
+
+export function patchCachedPersonProfile(personId: string, profile: PersonProfile | null): void {
+  if (!personId) return;
+  const sanitized = profile ? sanitizePublicPersonProfile(profile) : null;
+  personProfileCache.set(personId, {
+    data: sanitized,
+    signature: buildPersonProfileSignature(sanitized),
+    fetchedAt: Date.now(),
+  });
+}
+
+export function replaceCachedNewsList(items: NewsItem[]): void {
+  const published = sortNews(items.filter((n) => n.published));
+  newsCache = {
+    data: published,
+    signature: buildNewsSignature(published),
+    fetchedAt: Date.now(),
+  };
+}
+
+export function replaceCachedBannersList(items: BannerItem[]): void {
+  const activeOnly = items
+    .filter((b) => b.active !== false)
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
+  bannersCache = {
+    data: activeOnly,
+    signature: buildBannerSignature(activeOnly),
+    fetchedAt: Date.now(),
+  };
+}
+
+export function replaceCachedEventsList(items: EventItem[]): void {
+  const published = items
+    .filter((e) => e.published)
+    .sort((a, b) => (a.startAt || '').localeCompare(b.startAt || ''));
+  eventsCache = {
+    data: published,
+    signature: buildEventSignature(published),
+    fetchedAt: Date.now(),
+  };
+}
+
+export function replaceCachedDownloadsList(items: DownloadItem[]): void {
+  const sorted = [...items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  downloadsCache = {
+    data: sorted,
+    signature: buildDownloadSignature(sorted),
+    fetchedAt: Date.now(),
+  };
+}
+
+export function replaceCachedCohortsList(items: Cohort[]): void {
+  const published = sortCohorts(items.filter((c) => c.published));
+  cohortsCache = {
+    data: published,
+    signature: buildCohortSignature(published),
+    fetchedAt: Date.now(),
+  };
+}
+
+export function replaceCachedSongsList(items: SongItem[]): void {
+  const published = sortSongs(items.filter((s) => s.published));
+  songsCache = {
+    data: published,
+    signature: buildSongSignature(published),
+    fetchedAt: Date.now(),
+  };
+}
+
 export function invalidatePublicDataCache(
   target:
     | 'news'
@@ -1283,6 +1499,7 @@ export function invalidatePublicDataCache(
   if (target === 'people' || target === 'all') {
     peopleCache = null;
     presidentCandidatesCache = null;
+    rolePeopleCache.clear();
   }
   if (target === 'peopleProfiles' || target === 'all') {
     if (personId && target === 'peopleProfiles') {

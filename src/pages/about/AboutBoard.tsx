@@ -11,7 +11,7 @@ import { SeoHead } from '../../components/common/SeoHead';
 import { useSiteSettings } from '../../context/SiteSettingsContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { formatAcademicYear } from '../../lib/format';
-import { getCachedPeopleSync, loadPeopleList } from '../../lib/publicDataService';
+import { getCachedPeopleByRoleSync, loadPeopleByRole } from '../../lib/publicDataService';
 import { pickL10n } from '../../lib/l10n';
 import { FallbackLangBadge } from '../../components/common/FallbackLangBadge';
 
@@ -19,7 +19,7 @@ export const AboutBoard: React.FC = () => {
   const { t } = useTranslation();
   const { lang } = useLanguage();
   const { academicYearTH } = useSiteSettings();
-  const initialPeople = getCachedPeopleSync();
+  const initialPeople = getCachedPeopleByRoleSync('board');
   const [people, setPeople] = useState<PersonItem[]>(initialPeople || []);
   const [selectedYear, setSelectedYear] = useState<string>(academicYearTH);
   const [loading, setLoading] = useState(!initialPeople);
@@ -39,18 +39,22 @@ export const AboutBoard: React.FC = () => {
 
   const fetchPeople = useCallback((forceRefresh = false) => {
     setLoadError(false);
-    if (!getCachedPeopleSync() || forceRefresh) {
+    if (!getCachedPeopleByRoleSync('board') || forceRefresh) {
       setLoading(true);
     }
-    loadPeopleList((list) => {
-      if (!mountedRef.current) return;
-      setPeople(list);
-      setLoading(false);
-      setLoadError(false);
-    }, forceRefresh)
+    loadPeopleByRole(
+      'board',
+      (list) => {
+        if (!mountedRef.current) return;
+        setPeople(list);
+        setLoading(false);
+        setLoadError(false);
+      },
+      forceRefresh
+    )
       .catch((err) => {
         console.warn('Could not load board members:', err);
-        if (mountedRef.current && !getCachedPeopleSync()) {
+        if (mountedRef.current && !getCachedPeopleByRoleSync('board')) {
           setLoadError(true);
         }
       })

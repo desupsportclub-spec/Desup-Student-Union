@@ -342,7 +342,7 @@ export interface Cohort {
   youtubeUrl?: string;
   youtubeId?: string;
   videoTitle?: L10n;
-  memberCount: number;
+  memberCount?: number;
   published: boolean;
   createdAt: string;
   updatedAt: string;

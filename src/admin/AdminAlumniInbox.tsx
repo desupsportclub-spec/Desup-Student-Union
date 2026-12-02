@@ -44,7 +44,6 @@ import {
   computeRequestSlaInfo,
   getAlumniRequestTypeLabel,
   logAndNormalizeFirestorePermission,
-  syncCohortMemberCounts,
 } from '../lib/alumniModeration';
 
 type InboxTab = 'submissions' | 'requests';
@@ -254,7 +253,6 @@ export const AdminAlumniInbox: React.FC = () => {
         updatedAt: nowISO,
       });
 
-      await syncCohortMemberCounts([item.cohortId]);
       invalidatePublicDataCache('alumni');
 
       setActiveSubmission(null);
@@ -343,7 +341,6 @@ export const AdminAlumniInbox: React.FC = () => {
         if (target.id) {
           await deleteDoc(doc(db, 'alumni', target.id));
           await deleteDoc(doc(db, 'alumni_private', target.id)).catch(() => {});
-          await syncCohortMemberCounts([target.cohortId]);
           invalidatePublicDataCache('alumni');
         }
         setConfirmAction(null);
@@ -365,7 +362,6 @@ export const AdminAlumniInbox: React.FC = () => {
               reqAdminNote.trim() || `ถอนความยินยอมตามคำร้อง ${req.referenceCode}`,
             updatedAt: nowISO,
           });
-          await syncCohortMemberCounts([target.cohortId]);
           invalidatePublicDataCache('alumni');
         }
         if (req.id) {
@@ -389,7 +385,6 @@ export const AdminAlumniInbox: React.FC = () => {
         if (target.id) {
           await deleteDoc(doc(db, 'alumni', target.id));
           await deleteDoc(doc(db, 'alumni_private', target.id)).catch(() => {});
-          await syncCohortMemberCounts([target.cohortId]);
           invalidatePublicDataCache('alumni');
         }
         if (req.id) {

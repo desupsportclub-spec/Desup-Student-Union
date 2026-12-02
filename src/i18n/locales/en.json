@@ -700,6 +700,7 @@
     "thenLabel": "Then",
     "nowLabel": "Now",
     "membersCountLabel": "{{count}} alumni",
+    "noMemberCountData": "No data",
     "latestCohortBadge": "Latest Cohort",
     "searchPlaceholder": "Search cohort number, name, or year...",
     "searchAria": "Search alumni cohorts",

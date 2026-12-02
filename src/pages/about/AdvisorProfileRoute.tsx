@@ -9,9 +9,9 @@ import { useTranslation } from 'react-i18next';
 import { AnimatePresence } from 'motion/react';
 import { PersonItem, PersonProfile } from '../../types';
 import {
-  getCachedPeopleSync,
+  getCachedPeopleByRoleSync,
   getCachedPersonProfileSync,
-  loadPeopleList,
+  loadPeopleByRole,
   loadPersonProfile,
 } from '../../lib/publicDataService';
 import { resolveAdvisorType } from '../../lib/personProfileUtils';
@@ -35,7 +35,7 @@ export const AdvisorProfileRoute: React.FC = () => {
   const routeState = location.state as { fromAdvisorsModal?: boolean } | null;
   const isDrawerMode = Boolean(routeState?.fromAdvisorsModal);
 
-  const initialPeople = outletCtx?.advisors || getCachedPeopleSync()?.filter((p) => p.role === 'advisor') || [];
+  const initialPeople = outletCtx?.advisors || getCachedPeopleByRoleSync('advisor') || [];
   const initialPerson = initialPeople.find((p) => p.id === personId) || null;
   const cachedProfileInit = getCachedPersonProfileSync(personId);
 
@@ -63,12 +63,11 @@ export const AdvisorProfileRoute: React.FC = () => {
     if (!initialPerson || retryToken > 0) {
       setPeopleLoading(true);
     }
-    loadPeopleList(
+    loadPeopleByRole(
+      'advisor',
       (list) => {
         if (!active) return;
-        const advisorsOnly = list
-          .filter((p) => p.role === 'advisor')
-          .sort((a, b) => (a.order || 999) - (b.order || 999));
+        const advisorsOnly = [...list].sort((a, b) => (a.order || 999) - (b.order || 999));
         setPeopleList(advisorsOnly);
         setPerson(advisorsOnly.find((p) => p.id === personId) || null);
         setPeopleLoading(false);

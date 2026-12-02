@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 import Lenis from 'lenis';
@@ -32,6 +32,11 @@ export const MainLayout: React.FC = () => {
   const location = useLocation();
   const { ticker, tickerEn } = useSiteSettings();
   const currentLang = getLangFromPath(location.pathname);
+  const cleanPathname = location.pathname.replace(/^\/en(?=\/|$)/, '') || '/';
+  const layoutTransitionKey = cleanPathname
+    .replace(/^(\/alumni\/(?!submit$|request$)[^/]+)\/[^/]+$/, '$1')
+    .replace(/^(\/about\/advisors)\/[^/]+$/, '$1');
+  const prevLayoutKeyRef = useRef<string>(layoutTransitionKey);
 
   const resolvedTicker = React.useMemo(() => {
     if (currentLang === 'en') {
@@ -127,10 +132,23 @@ export const MainLayout: React.FC = () => {
     trackSessionVisit();
   }, []);
 
-  // Scroll to top on route change
+  // Scroll to top on top-level route change (preserve scroll when opening/closing nested profile modals)
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [location.pathname]);
+    const navState = location.state as {
+      fromCohortModal?: boolean;
+      fromAdvisorsModal?: boolean;
+      preserveScroll?: boolean;
+    } | null;
+    const isModalTransition = Boolean(
+      navState?.fromCohortModal || navState?.fromAdvisorsModal || navState?.preserveScroll
+    );
+    if (prevLayoutKeyRef.current !== layoutTransitionKey) {
+      prevLayoutKeyRef.current = layoutTransitionKey;
+      if (!isModalTransition) {
+        window.scrollTo(0, 0);
+      }
+    }
+  }, [layoutTransitionKey, location.state]);
 
   return (
     <LanguageProvider>
@@ -145,12 +163,12 @@ export const MainLayout: React.FC = () => {
         {/* แถบนำทางหลักและประกาศ */}
         <Navbar tickerItems={resolvedTicker} />
 
-        {/* เนื้อหาหลักของแต่ละหน้า */}
+        {/* เนื้อหาหลักของแต่ละหน้า (no CSS transform so fixed overlays remain viewport-anchored on iOS Safari) */}
         <main className="flex-1">
           <motion.div
-            key={location.pathname}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
+            key={layoutTransitionKey}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
             <Outlet />

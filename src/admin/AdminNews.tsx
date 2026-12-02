@@ -22,7 +22,10 @@ import {
 } from '../components/news/SocialMediaEmbed';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
 import { PinIcon } from '../components/common/Ornament';
-import { getCachedNewsSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import {
+  getCachedNewsSync,
+  replaceCachedNewsList,
+} from '../lib/publicDataService';
 import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
 import { hasAnyEnTranslation, hasRichContent, normalizeRichHtml } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
@@ -130,7 +133,9 @@ export const AdminNews: React.FC = () => {
       snap.forEach((d) => {
         list.push({ id: d.id, ...d.data() } as NewsItem);
       });
-      setNews(sortNewsList(list));
+      const sorted = sortNewsList(list);
+      setNews(sorted);
+      replaceCachedNewsList(sorted);
     } catch (err) {
       console.warn("Could not fetch news:", err);
       if (!hasShownData) {
@@ -294,10 +299,11 @@ export const AdminNews: React.FC = () => {
         pinned: nextPinned,
         updatedAt: new Date().toISOString(),
       });
-      invalidatePublicDataCache('news');
-      setNews((prev) =>
-        prev.map((n) => (n.id === item.id ? { ...n, pinned: nextPinned } : n))
-      );
+      setNews((prev) => {
+        const next = prev.map((n) => (n.id === item.id ? { ...n, pinned: nextPinned } : n));
+        replaceCachedNewsList(next);
+        return next;
+      });
       setPinNotice(
         nextPinned
           ? `ปักหมุด "${item.title}" ขึ้นหน้าแรกเรียบร้อยแล้ว`
@@ -388,9 +394,15 @@ export const AdminNews: React.FC = () => {
     try {
       const id = editingItem?.id || doc(collection(db, 'news')).id;
       await setDoc(doc(db, 'news', id), newsDoc);
-      invalidatePublicDataCache('news');
+      const savedEntry: NewsItem = { ...newsDoc, id };
+      const nextList = sortNewsList(
+        editingItem
+          ? news.map((n) => (n.id === id ? savedEntry : n))
+          : [savedEntry, ...news]
+      );
+      setNews(nextList);
+      replaceCachedNewsList(nextList);
       setIsModalOpen(false);
-      await fetchNews(false);
       setSuccessModalTitle(editingItem ? 'บันทึกการแก้ไขข่าวสารเรียบร้อยแล้ว' : 'เผยแพร่ข่าวสารใหม่เรียบร้อยแล้ว');
     } catch (err) {
       console.error("Save news failed:", err);
@@ -404,9 +416,10 @@ export const AdminNews: React.FC = () => {
     setSaving(true);
     try {
       await deleteDoc(doc(db, 'news', id));
-      invalidatePublicDataCache('news');
+      const nextList = news.filter((n) => n.id !== id);
+      setNews(nextList);
+      replaceCachedNewsList(nextList);
       setDeleteTarget(null);
-      await fetchNews(false);
       setSuccessModalTitle('ลบข่าวสารเรียบร้อยแล้ว');
     } catch (err) {
       console.error("Delete news failed:", err);
@@ -422,6 +435,8 @@ export const AdminNews: React.FC = () => {
     setOptimizingImages(true);
     let updatedCount = 0;
     const now = new Date().toISOString();
+
+    const optimizedMap = new Map<string, { coverImage: ImageAsset; coverUrl: string }>();
 
     try {
       for (const item of oversizedNews) {
@@ -441,16 +456,21 @@ export const AdminNews: React.FC = () => {
           });
         }
 
+        const nextCoverUrl = nextAsset.url.startsWith('http') ? nextAsset.url : '';
         await updateDoc(doc(db, 'news', item.id), {
           coverImage: nextAsset,
-          coverUrl: nextAsset.url.startsWith('http') ? nextAsset.url : '',
+          coverUrl: nextCoverUrl,
           updatedAt: now,
         });
+        optimizedMap.set(item.id, { coverImage: nextAsset, coverUrl: nextCoverUrl });
         updatedCount += 1;
       }
 
-      invalidatePublicDataCache('news');
-      await fetchNews(false);
+      const nextList = news.map((n) =>
+        n.id && optimizedMap.has(n.id) ? { ...n, ...optimizedMap.get(n.id)!, updatedAt: now } : n
+      );
+      setNews(nextList);
+      replaceCachedNewsList(nextList);
       if (updatedCount > 0) {
         setSuccessModalTitle(`บีบอัดภาพปกข่าว ${updatedCount} รายการเรียบร้อยแล้ว`);
       }

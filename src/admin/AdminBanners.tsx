@@ -10,7 +10,10 @@ import { BannerItem, ImageAsset } from '../types';
 import { ImageUploader } from '../components/common/ImageUploader';
 import { CornerBracket } from '../components/common/Ornament';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { getCachedBannersSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import {
+  getCachedBannersSync,
+  replaceCachedBannersList,
+} from '../lib/publicDataService';
 import { estimateDocumentUtf8Bytes, recompressDataUrl } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
@@ -78,7 +81,9 @@ export const AdminBanners: React.FC = () => {
       snap.forEach((d) => {
         list.push({ id: d.id, ...d.data() } as BannerItem);
       });
-      setBanners(sortBannersList(list));
+      const sorted = sortBannersList(list);
+      setBanners(sorted);
+      replaceCachedBannersList(sorted);
     } catch (err) {
       console.warn("Could not fetch banners:", err);
       if (!hasShownData) {
@@ -157,9 +162,15 @@ export const AdminBanners: React.FC = () => {
     try {
       const id = editingItem?.id || doc(collection(db, 'banners')).id;
       await setDoc(doc(db, 'banners', id), bannerDoc);
-      invalidatePublicDataCache('banners');
+      const savedBanner: BannerItem = { ...bannerDoc, id };
+      const nextList = sortBannersList(
+        editingItem
+          ? banners.map((b) => (b.id === id ? savedBanner : b))
+          : [...banners, savedBanner]
+      );
+      setBanners(nextList);
+      replaceCachedBannersList(nextList);
       setIsModalOpen(false);
-      await fetchBanners(false);
       setSuccessModalTitle(editingItem ? 'บันทึกการแก้ไขแบนเนอร์เรียบร้อยแล้ว' : 'เพิ่มแบนเนอร์ใหม่เรียบร้อยแล้ว');
     } catch (err) {
       console.error("Save banner error:", err);
@@ -173,9 +184,10 @@ export const AdminBanners: React.FC = () => {
     setSaving(true);
     try {
       await deleteDoc(doc(db, 'banners', id));
-      invalidatePublicDataCache('banners');
+      const nextList = banners.filter((b) => b.id !== id);
+      setBanners(nextList);
+      replaceCachedBannersList(nextList);
       setDeleteTarget(null);
-      await fetchBanners(false);
       setSuccessModalTitle('ลบแบนเนอร์เรียบร้อยแล้ว');
     } catch (err) {
       console.error("Delete error:", err);
@@ -186,12 +198,16 @@ export const AdminBanners: React.FC = () => {
 
   const handleToggleActive = async (item: BannerItem) => {
     if (!item.id) return;
+    const nextActive = !item.active;
     try {
       await updateDoc(doc(db, 'banners', item.id), {
-        active: !item.active
+        active: nextActive
       });
-      invalidatePublicDataCache('banners');
-      await fetchBanners(false);
+      const nextList = banners.map((b) =>
+        b.id === item.id ? { ...b, active: nextActive } : b
+      );
+      setBanners(nextList);
+      replaceCachedBannersList(nextList);
     } catch (err) {
       console.error("Toggle error:", err);
     }
@@ -203,6 +219,7 @@ export const AdminBanners: React.FC = () => {
     if (optimizingImages || oversizedBanners.length === 0) return;
     setOptimizingImages(true);
     let updatedCount = 0;
+    const optimizedUrls = new Map<string, string>();
 
     try {
       for (const banner of oversizedBanners) {
@@ -215,10 +232,14 @@ export const AdminBanners: React.FC = () => {
         await updateDoc(doc(db, 'banners', banner.id), {
           imageUrl: compressed.url,
         });
+        optimizedUrls.set(banner.id, compressed.url);
         updatedCount += 1;
       }
-      invalidatePublicDataCache('banners');
-      await fetchBanners(false);
+      const nextList = banners.map((b) =>
+        b.id && optimizedUrls.has(b.id) ? { ...b, imageUrl: optimizedUrls.get(b.id)! } : b
+      );
+      setBanners(nextList);
+      replaceCachedBannersList(nextList);
       if (updatedCount > 0) {
         setSuccessModalTitle(`บีบอัดรูปแบนเนอร์ ${updatedCount} รายการเรียบร้อยแล้ว`);
       }

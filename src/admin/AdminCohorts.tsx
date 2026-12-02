@@ -10,7 +10,10 @@ import { db } from '../lib/firebase';
 import { Alumni, Cohort, ImageAsset } from '../types';
 import { ImageUploader } from '../components/common/ImageUploader';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { getCachedCohortsSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import {
+  getCachedCohortsSync,
+  replaceCachedCohortsList,
+} from '../lib/publicDataService';
 import { estimateDocumentUtf8Bytes } from '../lib/imageService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { normalizeClassroomTag, sortClassrooms } from '../lib/alumniUtils';
@@ -79,7 +82,7 @@ export const AdminCohorts: React.FC = () => {
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [videoTitleTh, setVideoTitleTh] = useState('');
   const [videoTitleEn, setVideoTitleEn] = useState('');
-  const [memberCount, setMemberCount] = useState<number>(0);
+  const [memberCountInput, setMemberCountInput] = useState<string>('');
   const [published, setPublished] = useState<boolean>(true);
 
   const trimmedYoutubeUrl = youtubeUrl.trim();
@@ -136,7 +139,9 @@ export const AdminCohorts: React.FC = () => {
       cohortsSnap.forEach((d) => {
         cohortList.push({ id: d.id, ...d.data() } as Cohort);
       });
-      setCohorts(sortCohortItems(cohortList));
+      const sorted = sortCohortItems(cohortList);
+      setCohorts(sorted);
+      replaceCachedCohortsList(sorted);
     } catch (err) {
       console.error('Could not fetch cohorts:', err);
       if (!hasShownCohorts) {
@@ -169,7 +174,7 @@ export const AdminCohorts: React.FC = () => {
     setYoutubeUrl('');
     setVideoTitleTh('');
     setVideoTitleEn('');
-    setMemberCount(0);
+    setMemberCountInput('');
     setPublished(true);
     setIsModalOpen(true);
   };
@@ -196,7 +201,9 @@ export const AdminCohorts: React.FC = () => {
     );
     setVideoTitleTh(item.videoTitle?.th || '');
     setVideoTitleEn(item.videoTitle?.en || '');
-    setMemberCount(item.memberCount || 0);
+    setMemberCountInput(
+      typeof item.memberCount === 'number' && item.memberCount > 0 ? String(item.memberCount) : ''
+    );
     setPublished(Boolean(item.published));
     setIsModalOpen(true);
   };
@@ -292,6 +299,10 @@ export const AdminCohorts: React.FC = () => {
       const id = editingItem?.id || doc(collection(db, 'cohorts')).id;
       const nowISO = new Date().toISOString();
 
+      const parsedMemberCount = memberCountInput.trim()
+        ? Math.floor(Number(memberCountInput.trim()))
+        : 0;
+
       const cohortPayload: Record<string, unknown> = {
         number: Math.floor(Number(number)),
         name: nameEn.trim()
@@ -301,7 +312,9 @@ export const AdminCohorts: React.FC = () => {
         classrooms: finalClassrooms,
         youtubeUrl: trimmedYoutubeUrl,
         youtubeId: parsedYoutubeId || '',
-        memberCount: Math.max(0, Math.floor(Number(memberCount) || 0)),
+        ...(Number.isFinite(parsedMemberCount) && parsedMemberCount > 0
+          ? { memberCount: parsedMemberCount }
+          : {}),
         published,
         createdAt: editingItem?.createdAt || nowISO,
         updatedAt: nowISO,
@@ -336,9 +349,15 @@ export const AdminCohorts: React.FC = () => {
       }
 
       await setDoc(doc(db, 'cohorts', id), cohortPayload);
-      invalidatePublicDataCache('cohorts');
+      const savedCohort = { ...(cohortPayload as unknown as Cohort), id };
+      const nextCohorts = sortCohortItems(
+        editingItem
+          ? cohorts.map((c) => (c.id === id ? savedCohort : c))
+          : [...cohorts, savedCohort]
+      );
+      setCohorts(nextCohorts);
+      replaceCachedCohortsList(nextCohorts);
       setIsModalOpen(false);
-      await fetchData(false);
       setSuccessModalTitle(editingItem ? 'อัปเดตข้อมูลรุ่นเรียบร้อยแล้ว' : 'เพิ่มรุ่นศิษย์เก่าเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Save cohort failed:', err);
@@ -350,13 +369,18 @@ export const AdminCohorts: React.FC = () => {
 
   const handleTogglePublish = async (item: Cohort) => {
     if (!item.id) return;
+    const nowISO = new Date().toISOString();
+    const nextPublished = !item.published;
     try {
       await updateDoc(doc(db, 'cohorts', item.id), {
-        published: !item.published,
-        updatedAt: new Date().toISOString(),
+        published: nextPublished,
+        updatedAt: nowISO,
       });
-      invalidatePublicDataCache('cohorts');
-      await fetchData(false);
+      const nextCohorts = cohorts.map((c) =>
+        c.id === item.id ? { ...c, published: nextPublished, updatedAt: nowISO } : c
+      );
+      setCohorts(nextCohorts);
+      replaceCachedCohortsList(nextCohorts);
     } catch (err) {
       console.error('Toggle cohort publish failed:', err);
     }
@@ -366,9 +390,10 @@ export const AdminCohorts: React.FC = () => {
     setSaving(true);
     try {
       await deleteDoc(doc(db, 'cohorts', id));
-      invalidatePublicDataCache('cohorts');
+      const nextCohorts = cohorts.filter((c) => c.id !== id);
+      setCohorts(nextCohorts);
+      replaceCachedCohortsList(nextCohorts);
       setDeleteTarget(null);
-      await fetchData(false);
       setSuccessModalTitle('ลบข้อมูลรุ่นเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Delete cohort failed:', err);
@@ -394,8 +419,6 @@ export const AdminCohorts: React.FC = () => {
       return q.split(/\s+/).every((part) => hay.includes(part));
     });
   }, [cohorts, searchTerm]);
-
-  const editingApprovedCount = editingItem?.id ? alumniStats[editingItem.id]?.approved || 0 : 0;
 
   return (
     <div className="space-y-6">
@@ -458,7 +481,7 @@ export const AdminCohorts: React.FC = () => {
                   <th className="py-3 px-4">ภาษา</th>
                   <th className="py-3 px-4">ปีที่จบ (พ.ศ.)</th>
                   <th className="py-3 px-4">ห้องเรียน</th>
-                  <th className="py-3 px-4">จำนวนสมาชิก</th>
+                  <th className="py-3 px-4">จำนวนคนในรุ่น</th>
                   <th className="py-3 px-4">สถานะ</th>
                   <th className="py-3 px-4 text-center">การจัดการ</th>
                 </tr>
@@ -505,9 +528,15 @@ export const AdminCohorts: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap tabular-numbers">
-                        <div className="font-semibold text-heading">{item.memberCount || 0} คน (การ์ด)</div>
+                        {typeof item.memberCount === 'number' && item.memberCount > 0 ? (
+                          <div className="font-semibold text-heading">
+                            {item.memberCount.toLocaleString('th-TH')} คน
+                          </div>
+                        ) : (
+                          <div className="text-text-muted italic">ไม่มีข้อมูล</div>
+                        )}
                         <div className="text-[10px] text-text-muted">
-                          ในระบบ: {st.approved} เผยแพร่ / {st.total} ทั้งหมด
+                          ส่งข้อมูลในเว็บ: {st.approved} เผยแพร่ / {st.total} ทั้งหมด
                         </div>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -615,25 +644,20 @@ export const AdminCohorts: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-heading mb-1">จำนวนสมาชิกบนการ์ด</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={0}
-                      value={memberCount}
-                      onChange={(e) => setMemberCount(Number(e.target.value))}
-                      className="w-24 input-underline font-mono"
-                    />
-                    {editingItem && (
-                      <button
-                        type="button"
-                        onClick={() => setMemberCount(editingApprovedCount)}
-                        className="text-[11px] text-gold-text hover:underline whitespace-nowrap cursor-pointer"
-                      >
-                        ใช้ยอดจริง ({editingApprovedCount})
-                      </button>
-                    )}
-                  </div>
+                  <label className="block font-semibold text-heading mb-1">
+                    จำนวนคนในรุ่น (คน)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={memberCountInput}
+                    onChange={(e) => setMemberCountInput(e.target.value)}
+                    placeholder="เว้นว่าง = ไม่มีข้อมูล"
+                    className="w-full input-underline font-mono"
+                  />
+                  <p className="text-[10px] text-text-muted mt-1">
+                    แสดงเฉพาะจำนวนที่กรอกไว้ หากเว้นว่างหน้าเว็บจะแสดงว่า &quot;ไม่มีข้อมูล&quot;
+                  </p>
                 </div>
               </div>
 

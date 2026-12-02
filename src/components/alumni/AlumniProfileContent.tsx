@@ -130,7 +130,7 @@ export const AlumniProfileContent: React.FC<AlumniProfileContentProps> = ({
                     alt={`${fullName} — ${t('alumni.thenLabel')}`}
                     targetWidth={640}
                     priority
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
                     fallback={<div className="w-full h-full bg-bg-alt" />}
                   />
                   <span className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-anchor-bg/75 text-anchor-gold flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -162,7 +162,7 @@ export const AlumniProfileContent: React.FC<AlumniProfileContentProps> = ({
                     alt={`${fullName} — ${t('alumni.nowLabel')}`}
                     targetWidth={640}
                     priority
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
                     fallback={<div className="w-full h-full bg-bg-alt" />}
                   />
                   <span className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-anchor-bg/75 text-anchor-gold flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -181,7 +181,7 @@ export const AlumniProfileContent: React.FC<AlumniProfileContentProps> = ({
       </div>
 
       {/* Mobile Embla Carousel */}
-      <div className="md:hidden space-y-3 max-w-[280px] mx-auto">
+      <div className="md:hidden space-y-2.5 max-w-[232px] sm:max-w-[260px] mx-auto">
         <div ref={emblaRef} className="overflow-hidden">
           <div className="flex">
             {(
@@ -204,7 +204,7 @@ export const AlumniProfileContent: React.FC<AlumniProfileContentProps> = ({
                         alt={`${fullName} — ${slot.label}`}
                         targetWidth={520}
                         priority
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover object-top"
                         fallback={<div className="w-full h-full bg-bg-alt" />}
                       />
                     </button>

@@ -312,12 +312,16 @@ export const AlumniDirectory: React.FC = () => {
                           )}
 
                           <div className="pt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
-                            <span>
-                              <strong className="font-serif text-base text-heading">
-                                <CountUpNumber value={featuredCohort.memberCount || 0} lang={lang} />
-                              </strong>{' '}
-                              {t('alumni.membersCountLabel', { count: featuredCohort.memberCount || 0 }).replace(/[\d,]+\s*/, '')}
-                            </span>
+                            {typeof featuredCohort.memberCount === 'number' && featuredCohort.memberCount > 0 ? (
+                              <span>
+                                <strong className="font-serif text-base text-heading">
+                                  <CountUpNumber value={featuredCohort.memberCount} lang={lang} />
+                                </strong>{' '}
+                                {t('alumni.membersCountLabel', { count: featuredCohort.memberCount }).replace(/[\d,]+\s*/, '')}
+                              </span>
+                            ) : (
+                              <span className="italic">{t('alumni.noMemberCountData')}</span>
+                            )}
                             <span aria-hidden="true" className="opacity-40">·</span>
                             <span>{featuredCohort.classrooms.join(' · ')}</span>
                             {isValidYouTubeId(featuredCohort.youtubeId) && (
@@ -415,12 +419,16 @@ export const AlumniDirectory: React.FC = () => {
 
                       <div className="relative z-10 pt-4 mt-4 border-t border-gold-border/15 flex items-center justify-between gap-2 text-xs text-text-muted">
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                          <span>
-                            <strong className="font-serif text-sm text-heading">
-                              <CountUpNumber value={cohort.memberCount || 0} lang={lang} />
-                            </strong>{' '}
-                            {t('alumni.membersCountLabel', { count: cohort.memberCount || 0 }).replace(/[\d,]+\s*/, '')}
-                          </span>
+                          {typeof cohort.memberCount === 'number' && cohort.memberCount > 0 ? (
+                            <span>
+                              <strong className="font-serif text-sm text-heading">
+                                <CountUpNumber value={cohort.memberCount} lang={lang} />
+                              </strong>{' '}
+                              {t('alumni.membersCountLabel', { count: cohort.memberCount }).replace(/[\d,]+\s*/, '')}
+                            </span>
+                          ) : (
+                            <span className="italic">{t('alumni.noMemberCountData')}</span>
+                          )}
                           {isValidYouTubeId(cohort.youtubeId) && (
                             <span className="inline-flex items-center gap-1 text-[11px] text-gold-text font-medium">
                               <FilmSlate size={13} weight="light" />

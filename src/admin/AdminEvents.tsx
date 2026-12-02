@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { collection, getDocs, doc, setDoc, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, getDocsFromCache, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { EventItem } from '../types';
 import {
@@ -14,13 +14,16 @@ import {
   getLocalTodayDateKey,
 } from '../lib/format';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { invalidatePublicDataCache } from '../lib/publicDataService';
+import { getCachedEventsSync, replaceCachedEventsList } from '../lib/publicDataService';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 
 export const AdminEvents: React.FC = () => {
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedEventsSync();
+  const [events, setEvents] = useState<EventItem[]>(() =>
+    initialCached ? [...initialCached].sort((a, b) => (a.startAt || '').localeCompare(b.startAt || '')) : []
+  );
+  const [loading, setLoading] = useState(!initialCached);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<EventItem | null>(null);
   const [successModalTitle, setSuccessModalTitle] = useState('');
@@ -39,7 +42,23 @@ export const AdminEvents: React.FC = () => {
   const [saving, setSaving] = useState(false);
 
   const fetchEvents = async () => {
-    setLoading(true);
+    let hasShown = events.length > 0;
+    if (!hasShown) {
+      try {
+        const cachedSnap = await getDocsFromCache(collection(db, 'events'));
+        if (!cachedSnap.empty) {
+          const cachedList: EventItem[] = [];
+          cachedSnap.forEach((d) => cachedList.push({ id: d.id, ...d.data() } as EventItem));
+          cachedList.sort((a, b) => (a.startAt || '').localeCompare(b.startAt || ''));
+          setEvents(cachedList);
+          setLoading(false);
+          hasShown = true;
+        }
+      } catch {
+        // Ignore cache miss
+      }
+    }
+    if (!hasShown) setLoading(true);
     try {
       const snap = await getDocs(collection(db, 'events'));
       const list: EventItem[] = [];
@@ -48,6 +67,7 @@ export const AdminEvents: React.FC = () => {
       });
       list.sort((a, b) => (a.startAt || '').localeCompare(b.startAt || ''));
       setEvents(list);
+      replaceCachedEventsList(list);
     } catch (err) {
       console.warn("Could not fetch events:", err);
     } finally {
@@ -112,9 +132,15 @@ export const AdminEvents: React.FC = () => {
       };
 
       await setDoc(doc(db, 'events', id), eventDoc);
-      invalidatePublicDataCache('events');
+      const savedEvent: EventItem = { ...eventDoc, id };
+      const nextList = (
+        editingItem
+          ? events.map((ev) => (ev.id === id ? savedEvent : ev))
+          : [...events, savedEvent]
+      ).sort((a, b) => (a.startAt || '').localeCompare(b.startAt || ''));
+      setEvents(nextList);
+      replaceCachedEventsList(nextList);
       setIsModalOpen(false);
-      await fetchEvents();
       setSuccessModalTitle(editingItem ? 'แก้ไขกิจกรรมเรียบร้อยแล้ว' : 'เพิ่มกิจกรรมใหม่เรียบร้อยแล้ว');
     } catch (err) {
       console.error("Save event failed:", err);
@@ -127,8 +153,9 @@ export const AdminEvents: React.FC = () => {
     if (!window.confirm(`คุณแน่ใจว่าต้องการลบกิจกรรม "${eventTitle}" หรือไม่?`)) return;
     try {
       await deleteDoc(doc(db, 'events', id));
-      invalidatePublicDataCache('events');
-      await fetchEvents();
+      const nextList = events.filter((ev) => ev.id !== id);
+      setEvents(nextList);
+      replaceCachedEventsList(nextList);
       setSuccessModalTitle('ลบกิจกรรมเรียบร้อยแล้ว');
     } catch (err) {
       console.error("Delete event failed:", err);

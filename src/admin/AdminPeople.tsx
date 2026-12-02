@@ -9,6 +9,7 @@ import {
   getDocs,
   getDocsFromCache,
   getDoc,
+  getDocFromCache,
   doc,
   updateDoc,
   writeBatch,
@@ -52,7 +53,12 @@ import { ImageUploader } from '../components/common/ImageUploader';
 import { useSiteSettings } from '../context/SiteSettingsContext';
 import { resolveAdvisorGroup } from '../config/site';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
-import { getCachedPeopleSync, invalidatePublicDataCache } from '../lib/publicDataService';
+import {
+  getCachedPeopleSync,
+  invalidatePublicDataCache,
+  patchCachedPersonProfile,
+  replaceCachedPeopleList,
+} from '../lib/publicDataService';
 import { estimateDocumentUtf8Bytes, recompressDataUrl, uploadImage } from '../lib/imageService';
 import {
   deleteDraft,
@@ -375,6 +381,20 @@ export const AdminPeople: React.FC = () => {
   const [careerPhotoError, setCareerPhotoError] = useState<Record<string, string>>({});
   const profileFetchSeqRef = useRef(0);
   const loadedMediaIdsRef = useRef<string[]>([]);
+  const loadedMediaSnapshotRef = useRef<
+    Map<string, { sig: string; media: PersonProfileMedia }>
+  >(new Map());
+  const adminProfileCacheRef = useRef<
+    Map<
+      string,
+      {
+        profile: PersonProfile | null;
+        evidenceNote: string;
+        mediaMap: Map<string, PersonProfileMedia>;
+        fetchedAt: number;
+      }
+    >
+  >(new Map());
   const modalFormRef = useRef<HTMLFormElement>(null);
 
   // Auto-save progress states (IndexedDB-backed)
@@ -464,7 +484,9 @@ export const AdminPeople: React.FC = () => {
       snap.forEach((d) => {
         list.push({ id: d.id, ...d.data() } as PersonItem);
       });
-      setPeople(sortPeopleList(list));
+      const sorted = sortPeopleList(list);
+      setPeople(sorted);
+      replaceCachedPeopleList(sorted);
     } catch (err) {
       console.warn('Could not fetch people:', err);
       if (!hasShownData) {
@@ -762,111 +784,183 @@ export const AdminPeople: React.FC = () => {
     setRestoredDraftAt(null);
     setIsModalOpen(true);
 
+    const buildMediaFingerprint = (m: Omit<PersonProfileMedia, 'id'>): string => {
+      const u = m.photo?.url || '';
+      return `${u.length}:${u.slice(0, 48)}:${u.slice(-48)}:${m.photo?.alt || ''}:${m.order ?? 0}:${
+        m.careerId ?? ''
+      }:${m.achievementId ?? ''}`;
+    };
+
+    const hydrateAdvisorModalFromData = (
+      profileData: PersonProfile | null,
+      evidenceNoteText: string,
+      mediaMap: Map<string, PersonProfileMedia>
+    ) => {
+      const mediaByAchievementId = new Map<string, { mediaId: string; photo: ImageAsset }>();
+      const mediaByCareerId = new Map<string, { mediaId: string; photo: ImageAsset }>();
+      const loadedIds: string[] = [];
+      const nextSnapMap = new Map<string, { sig: string; media: PersonProfileMedia }>();
+
+      mediaMap.forEach((mData, mId) => {
+        loadedIds.push(mId);
+        nextSnapMap.set(mId, {
+          sig: buildMediaFingerprint(mData),
+          media: mData,
+        });
+        if (mData.achievementId && mData.photo?.url) {
+          mediaByAchievementId.set(mData.achievementId, {
+            mediaId: mId,
+            photo: mData.photo,
+          });
+        }
+        if (mData.careerId && mData.photo?.url) {
+          mediaByCareerId.set(mData.careerId, {
+            mediaId: mId,
+            photo: mData.photo,
+          });
+        }
+      });
+
+      loadedMediaIdsRef.current = loadedIds;
+      loadedMediaSnapshotRef.current = nextSnapMap;
+
+      if (profileData) {
+        setProfileExists(true);
+        setProfilePublished(Boolean(profileData.published));
+        setPublishProfile(Boolean(profileData.consent?.publishProfile));
+        setPublishContacts(Boolean(profileData.consent?.publishContacts));
+        setConsentBasis(profileData.consent?.basis === 'self' ? 'self' : 'admin_recorded');
+        setConsentedAt(
+          typeof profileData.consent?.consentedAt === 'string'
+            ? profileData.consent.consentedAt
+            : ''
+        );
+        setSinceYearTH(profileData.sinceYearTH ? String(profileData.sinceYearTH) : '');
+        setBioTh(profileData.bio?.th || '');
+        setBioEn(profileData.bio?.en || '');
+        setProfileQuoteTh(profileData.quote?.th || item.quote || '');
+        setProfileQuoteEn(profileData.quote?.en || item.quoteEn || '');
+        setCareerDraft(
+          Array.isArray(profileData.career)
+            ? profileData.career.map((entry) =>
+                careerToFormItem(entry, mediaMap, mediaByCareerId)
+              )
+            : []
+        );
+        setAchievementsDraft(
+          Array.isArray(profileData.achievements)
+            ? profileData.achievements.map((ach) =>
+                achievementToFormItem(ach, mediaMap, mediaByAchievementId)
+              )
+            : []
+        );
+
+        const hydratedGallery: ProfileGalleryPhotoItem[] = [];
+        const seenGallery = new Set<string>();
+        if (Array.isArray(profileData.galleryPhotoIds)) {
+          for (const mId of profileData.galleryPhotoIds) {
+            if (hydratedGallery.length >= MAX_PROFILE_GALLERY_PHOTOS) break;
+            const docItem = mediaMap.get(mId);
+            if (
+              docItem?.photo?.url &&
+              !docItem.achievementId &&
+              !docItem.careerId &&
+              !seenGallery.has(mId)
+            ) {
+              seenGallery.add(mId);
+              hydratedGallery.push({ mediaId: mId, asset: docItem.photo });
+            }
+          }
+        }
+        if (hydratedGallery.length === 0 && mediaMap.size > 0) {
+          const orderedFallback = Array.from(mediaMap.values())
+            .filter(
+              (m) => !m.achievementId && !m.careerId && Boolean(m.photo?.url) && Boolean(m.id)
+            )
+            .sort((a, b) => (a.order || 0) - (b.order || 0))
+            .slice(0, MAX_PROFILE_GALLERY_PHOTOS);
+          for (const m of orderedFallback) {
+            if (m.id && !seenGallery.has(m.id)) {
+              seenGallery.add(m.id);
+              hydratedGallery.push({ mediaId: m.id, asset: m.photo });
+            }
+          }
+        }
+        setGalleryPhotosDraft(hydratedGallery);
+        setAdviseOnDraft(Array.isArray(profileData.adviseOn) ? profileData.adviseOn : []);
+        setSkillsDraft(Array.isArray(profileData.skills) ? profileData.skills : []);
+        setContactsDraft(profileData.contacts || {});
+      }
+
+      setEvidenceNote(evidenceNoteText);
+    };
+
     const draftKey = getPersonDraftKey(item.id);
 
     if (item.role === 'advisor' && item.id) {
-      setProfileLoading(true);
-      void Promise.allSettled([
-        getDoc(doc(db, 'peopleProfiles', item.id)),
-        getDoc(doc(db, 'peopleProfiles', item.id, 'private', 'consent')),
-        getDocs(collection(db, 'peopleProfiles', item.id, 'media')),
-        skipLocalDraft ? Promise.resolve(null) : getDraft<PeopleFormDraft>(draftKey),
-      ]).then(([profileRes, privateRes, mediaRes, draftRes]) => {
-        if (profileFetchSeqRef.current !== reqSeq) return;
-        const mediaMap = new Map<string, PersonProfileMedia>();
-        const mediaByAchievementId = new Map<string, { mediaId: string; photo: ImageAsset }>();
-        const mediaByCareerId = new Map<string, { mediaId: string; photo: ImageAsset }>();
-        const loadedIds: string[] = [];
-        if (mediaRes.status === 'fulfilled') {
-          mediaRes.value.forEach((mDoc) => {
-            const mData = { id: mDoc.id, ...mDoc.data() } as PersonProfileMedia;
-            mediaMap.set(mDoc.id, mData);
-            loadedIds.push(mDoc.id);
-            if (mData.achievementId && mData.photo?.url) {
-              mediaByAchievementId.set(mData.achievementId, {
-                mediaId: mDoc.id,
-                photo: mData.photo,
-              });
-            }
-            if (mData.careerId && mData.photo?.url) {
-              mediaByCareerId.set(mData.careerId, {
-                mediaId: mDoc.id,
-                photo: mData.photo,
-              });
-            }
+      const personId = item.id;
+      const profileRef = doc(db, 'peopleProfiles', personId);
+      const consentRef = doc(db, 'peopleProfiles', personId, 'private', 'consent');
+      const mediaCol = collection(db, 'peopleProfiles', personId, 'media');
+
+      const sessionCached = adminProfileCacheRef.current.get(personId);
+      const isSessionFresh =
+        Boolean(sessionCached) && Date.now() - (sessionCached?.fetchedAt || 0) < 120_000;
+
+      if (sessionCached && isSessionFresh) {
+        hydrateAdvisorModalFromData(
+          sessionCached.profile,
+          sessionCached.evidenceNote,
+          sessionCached.mediaMap
+        );
+        setProfileLoading(false);
+        if (!skipLocalDraft) {
+          void getDraft<PeopleFormDraft>(draftKey).then((saved) => {
+            if (profileFetchSeqRef.current !== reqSeq || !saved) return;
+            applyDraftPayload(saved.data);
+            setRestoredDraftAt(saved.updatedAt);
+            setLastAutoSavedAt(saved.updatedAt);
+            setAutoSaveStatus('saved');
           });
         }
-        loadedMediaIdsRef.current = loadedIds;
+        return;
+      }
 
-        if (profileRes.status === 'fulfilled' && profileRes.value.exists()) {
-          const data = profileRes.value.data() as PersonProfile;
-          setProfileExists(true);
-          setProfilePublished(Boolean(data.published));
-          setPublishProfile(Boolean(data.consent?.publishProfile));
-          setPublishContacts(Boolean(data.consent?.publishContacts));
-          setConsentBasis(data.consent?.basis === 'self' ? 'self' : 'admin_recorded');
-          setConsentedAt(
-            typeof data.consent?.consentedAt === 'string' ? data.consent.consentedAt : ''
-          );
-          setSinceYearTH(data.sinceYearTH ? String(data.sinceYearTH) : '');
-          setBioTh(data.bio?.th || '');
-          setBioEn(data.bio?.en || '');
-          setProfileQuoteTh(data.quote?.th || item.quote || '');
-          setProfileQuoteEn(data.quote?.en || item.quoteEn || '');
-          setCareerDraft(
-            Array.isArray(data.career)
-              ? data.career.map((entry) => careerToFormItem(entry, mediaMap, mediaByCareerId))
-              : []
-          );
-          setAchievementsDraft(
-            Array.isArray(data.achievements)
-              ? data.achievements.map((ach) =>
-                  achievementToFormItem(ach, mediaMap, mediaByAchievementId)
-                )
-              : []
-          );
+      setProfileLoading(true);
 
-          const hydratedGallery: ProfileGalleryPhotoItem[] = [];
-          const seenGallery = new Set<string>();
-          if (Array.isArray(data.galleryPhotoIds)) {
-            for (const mId of data.galleryPhotoIds) {
-              if (hydratedGallery.length >= MAX_PROFILE_GALLERY_PHOTOS) break;
-              const docItem = mediaMap.get(mId);
-              if (
-                docItem?.photo?.url &&
-                !docItem.achievementId &&
-                !docItem.careerId &&
-                !seenGallery.has(mId)
-              ) {
-                seenGallery.add(mId);
-                hydratedGallery.push({ mediaId: mId, asset: docItem.photo });
-              }
-            }
+      void (async () => {
+        let hydratedFromCache = false;
+        let hasRestoredDraft = false;
+
+        // 1. Hydrate immediately from IndexedDB local cache + local auto-saved draft in parallel
+        const [cachedProfileRes, cachedConsentRes, cachedMediaRes, draftRes] =
+          await Promise.allSettled([
+            getDocFromCache(profileRef),
+            getDocFromCache(consentRef),
+            getDocsFromCache(mediaCol),
+            skipLocalDraft ? Promise.resolve(null) : getDraft<PeopleFormDraft>(draftKey),
+          ]);
+
+        if (profileFetchSeqRef.current !== reqSeq) return;
+
+        if (
+          cachedProfileRes.status === 'fulfilled' &&
+          cachedProfileRes.value.exists()
+        ) {
+          const mediaMap = new Map<string, PersonProfileMedia>();
+          if (cachedMediaRes.status === 'fulfilled') {
+            cachedMediaRes.value.forEach((mDoc) => {
+              mediaMap.set(mDoc.id, { id: mDoc.id, ...mDoc.data() } as PersonProfileMedia);
+            });
           }
-          if (hydratedGallery.length === 0 && mediaMap.size > 0) {
-            const orderedFallback = Array.from(mediaMap.values())
-              .filter(
-                (m) =>
-                  !m.achievementId && !m.careerId && Boolean(m.photo?.url) && Boolean(m.id)
-              )
-              .sort((a, b) => (a.order || 0) - (b.order || 0))
-              .slice(0, MAX_PROFILE_GALLERY_PHOTOS);
-            for (const m of orderedFallback) {
-              if (m.id && !seenGallery.has(m.id)) {
-                seenGallery.add(m.id);
-                hydratedGallery.push({ mediaId: m.id, asset: m.photo });
-              }
-            }
-          }
-          setGalleryPhotosDraft(hydratedGallery);
-
-          setAdviseOnDraft(Array.isArray(data.adviseOn) ? data.adviseOn : []);
-          setSkillsDraft(Array.isArray(data.skills) ? data.skills : []);
-          setContactsDraft(data.contacts || {});
-        }
-        if (privateRes.status === 'fulfilled' && privateRes.value.exists()) {
-          const priv = privateRes.value.data() as PersonProfileConsentPrivate;
-          setEvidenceNote(priv.evidenceNote || '');
+          const profileData = cachedProfileRes.value.data() as PersonProfile;
+          const noteText =
+            cachedConsentRes.status === 'fulfilled' && cachedConsentRes.value.exists()
+              ? (cachedConsentRes.value.data() as PersonProfileConsentPrivate).evidenceNote || ''
+              : '';
+          hydrateAdvisorModalFromData(profileData, noteText, mediaMap);
+          hydratedFromCache = true;
+          setProfileLoading(false);
         }
 
         if (draftRes.status === 'fulfilled' && draftRes.value) {
@@ -874,9 +968,55 @@ export const AdminPeople: React.FC = () => {
           setRestoredDraftAt(draftRes.value.updatedAt);
           setLastAutoSavedAt(draftRes.value.updatedAt);
           setAutoSaveStatus('saved');
+          hasRestoredDraft = true;
+          setProfileLoading(false);
         }
+
+        // 2. Fetch fresh from Firestore in parallel (blocking UI only on cold miss)
+        const [profileRes, privateRes, mediaRes] = await Promise.allSettled([
+          getDoc(profileRef),
+          getDoc(consentRef),
+          getDocs(mediaCol),
+        ]);
+
+        if (profileFetchSeqRef.current !== reqSeq) return;
+
+        const freshMediaMap = new Map<string, PersonProfileMedia>();
+        if (mediaRes.status === 'fulfilled') {
+          mediaRes.value.forEach((mDoc) => {
+            freshMediaMap.set(mDoc.id, { id: mDoc.id, ...mDoc.data() } as PersonProfileMedia);
+          });
+        }
+        const freshProfileData =
+          profileRes.status === 'fulfilled' && profileRes.value.exists()
+            ? (profileRes.value.data() as PersonProfile)
+            : null;
+        const freshEvidence =
+          privateRes.status === 'fulfilled' && privateRes.value.exists()
+            ? (privateRes.value.data() as PersonProfileConsentPrivate).evidenceNote || ''
+            : '';
+
+        adminProfileCacheRef.current.set(personId, {
+          profile: freshProfileData,
+          evidenceNote: freshEvidence,
+          mediaMap: freshMediaMap,
+          fetchedAt: Date.now(),
+        });
+
+        // Do not overwrite user edits or a restored local draft if cache already opened the modal
+        if (!draftDirtyRef.current && !hasRestoredDraft) {
+          hydrateAdvisorModalFromData(freshProfileData, freshEvidence, freshMediaMap);
+        } else if (freshMediaMap.size > 0 && loadedMediaIdsRef.current.length === 0) {
+          loadedMediaIdsRef.current = Array.from(freshMediaMap.keys());
+          const nextSnap = new Map<string, { sig: string; media: PersonProfileMedia }>();
+          freshMediaMap.forEach((m, mId) => {
+            nextSnap.set(mId, { sig: buildMediaFingerprint(m), media: m });
+          });
+          loadedMediaSnapshotRef.current = nextSnap;
+        }
+
         setProfileLoading(false);
-      });
+      })();
     } else if (!skipLocalDraft && item.id) {
       void getDraft<PeopleFormDraft>(draftKey).then((saved) => {
         if (profileFetchSeqRef.current !== reqSeq || !saved) return;
@@ -1471,7 +1611,15 @@ export const AdminPeople: React.FC = () => {
 
       await coreBatch.commit();
 
-      // Phase 2: Commit media attachments in byte-budgeted batches (< 1.5MB & <= 6 ops each)
+      // Phase 2: Diff-only media attachments committed in parallel byte-budgeted batches
+      const savedMediaMap = new Map<string, PersonProfileMedia>();
+      const buildMediaSig = (m: Omit<PersonProfileMedia, 'id'>): string => {
+        const u = m.photo?.url || '';
+        return `${u.length}:${u.slice(0, 48)}:${u.slice(-48)}:${m.photo?.alt || ''}:${
+          m.order ?? 0
+        }:${m.careerId ?? ''}:${m.achievementId ?? ''}`;
+      };
+
       if (role === 'advisor' && profilePayload) {
         const activeMediaIds = new Set<string>();
         const mediaOps: Array<{
@@ -1480,6 +1628,25 @@ export const AdminPeople: React.FC = () => {
           payload?: Omit<PersonProfileMedia, 'id'>;
           approxBytes: number;
         }> = [];
+
+        const pushMediaOpIfChanged = (
+          mediaId: string,
+          payload: Omit<PersonProfileMedia, 'id'>,
+          approxBytes: number
+        ) => {
+          savedMediaMap.set(mediaId, { id: mediaId, ...payload });
+          const nextSig = buildMediaSig(payload);
+          const prevEntry = editingItem ? loadedMediaSnapshotRef.current.get(mediaId) : undefined;
+          if (prevEntry && prevEntry.sig === nextSig) {
+            return; // Unchanged photo already stored in Firestore
+          }
+          mediaOps.push({
+            type: 'set',
+            mediaId,
+            payload,
+            approxBytes,
+          });
+        };
 
         galleryPhotosDraft.slice(0, MAX_PROFILE_GALLERY_PHOTOS).forEach((p, pIdx) => {
           if (!p.asset?.url) return;
@@ -1498,12 +1665,7 @@ export const AdminPeople: React.FC = () => {
             order: pIdx,
             updatedAt: now,
           };
-          mediaOps.push({
-            type: 'set',
-            mediaId: p.mediaId,
-            payload: mediaDocPayload,
-            approxBytes: cleanPhoto.url.length + 512,
-          });
+          pushMediaOpIfChanged(p.mediaId, mediaDocPayload, cleanPhoto.url.length + 512);
         });
 
         careerDraft.forEach((careerItem) => {
@@ -1529,12 +1691,11 @@ export const AdminPeople: React.FC = () => {
             order: 0,
             updatedAt: now,
           };
-          mediaOps.push({
-            type: 'set',
-            mediaId: careerItem.photoMediaId,
-            payload: mediaDocPayload,
-            approxBytes: cleanPhoto.url.length + 512,
-          });
+          pushMediaOpIfChanged(
+            careerItem.photoMediaId,
+            mediaDocPayload,
+            cleanPhoto.url.length + 512
+          );
         });
 
         achievementsDraft.forEach((ach) => {
@@ -1544,10 +1705,12 @@ export const AdminPeople: React.FC = () => {
           const h = sanitizePositiveDim(ach.photo.height);
           const cleanPhoto: ImageAsset = {
             url: ach.photo.url,
-            alt: (ach.photo.alt || ach.titleTh.trim() || name.trim() || 'ภาพประกอบรางวัล').slice(
-              0,
-              300
-            ),
+            alt: (
+              ach.photo.alt ||
+              ach.titleTh.trim() ||
+              name.trim() ||
+              'ภาพประกอบรางวัล'
+            ).slice(0, 300),
             ...(w ? { width: w } : {}),
             ...(h ? { height: h } : {}),
           };
@@ -1558,12 +1721,7 @@ export const AdminPeople: React.FC = () => {
             order: 0,
             updatedAt: now,
           };
-          mediaOps.push({
-            type: 'set',
-            mediaId: ach.photoMediaId,
-            payload: mediaDocPayload,
-            approxBytes: cleanPhoto.url.length + 512,
-          });
+          pushMediaOpIfChanged(ach.photoMediaId, mediaDocPayload, cleanPhoto.url.length + 512);
         });
 
         for (const oldMediaId of loadedMediaIdsRef.current) {
@@ -1576,41 +1734,46 @@ export const AdminPeople: React.FC = () => {
           }
         }
 
-        const MAX_MEDIA_BATCH_OPS = 6;
-        const MAX_MEDIA_BATCH_BYTES = 1_500_000;
-        let mediaBatch = writeBatch(db);
-        let opsInBatch = 0;
-        let bytesInBatch = 0;
+        if (mediaOps.length > 0) {
+          const MAX_MEDIA_BATCH_OPS = 6;
+          const MAX_MEDIA_BATCH_BYTES = 1_500_000;
+          const commitPromises: Array<Promise<void>> = [];
+          let mediaBatch = writeBatch(db);
+          let opsInBatch = 0;
+          let bytesInBatch = 0;
 
-        for (const op of mediaOps) {
-          if (
-            opsInBatch >= MAX_MEDIA_BATCH_OPS ||
-            (opsInBatch > 0 && bytesInBatch + op.approxBytes > MAX_MEDIA_BATCH_BYTES)
-          ) {
-            await mediaBatch.commit();
-            mediaBatch = writeBatch(db);
-            opsInBatch = 0;
-            bytesInBatch = 0;
+          for (const op of mediaOps) {
+            if (
+              opsInBatch >= MAX_MEDIA_BATCH_OPS ||
+              (opsInBatch > 0 && bytesInBatch + op.approxBytes > MAX_MEDIA_BATCH_BYTES)
+            ) {
+              commitPromises.push(mediaBatch.commit());
+              mediaBatch = writeBatch(db);
+              opsInBatch = 0;
+              bytesInBatch = 0;
+            }
+
+            const ref = doc(db, 'peopleProfiles', id, 'media', op.mediaId);
+            if (op.type === 'set' && op.payload) {
+              mediaBatch.set(ref, op.payload);
+            } else {
+              mediaBatch.delete(ref);
+            }
+            opsInBatch += 1;
+            bytesInBatch += op.approxBytes;
           }
 
-          const ref = doc(db, 'peopleProfiles', id, 'media', op.mediaId);
-          if (op.type === 'set' && op.payload) {
-            mediaBatch.set(ref, op.payload);
-          } else {
-            mediaBatch.delete(ref);
+          if (opsInBatch > 0) {
+            commitPromises.push(mediaBatch.commit());
           }
-          opsInBatch += 1;
-          bytesInBatch += op.approxBytes;
-        }
 
-        if (opsInBatch > 0) {
-          await mediaBatch.commit();
+          await Promise.all(commitPromises);
         }
       }
 
       // Clear saved local draft once committed to Firestore
       const savedDraftKey = getPersonDraftKey(editingItem?.id);
-      await deleteDraft(savedDraftKey);
+      void deleteDraft(savedDraftKey);
       setDraftTimestamps((prev) => {
         if (!(savedDraftKey in prev)) return prev;
         const next = { ...prev };
@@ -1620,10 +1783,44 @@ export const AdminPeople: React.FC = () => {
       setDraftDirty(false);
       setRestoredDraftAt(null);
 
-      invalidatePublicDataCache('people');
-      invalidatePublicDataCache('peopleProfiles', id);
+      // Update public & admin caches immediately without re-downloading entire collection
+      replaceCachedPeopleList(optimisticList);
+      if (role === 'advisor' && profilePayload) {
+        const finalProfileDoc: PersonProfile = {
+          ...profilePayload,
+          personId: id,
+          updatedAt: now,
+        };
+        adminProfileCacheRef.current.set(id, {
+          profile: finalProfileDoc,
+          evidenceNote: privateConsentPayload?.evidenceNote || '',
+          mediaMap: savedMediaMap,
+          fetchedAt: Date.now(),
+        });
+
+        const hydratedGallery = galleryPhotosDraft
+          .slice(0, MAX_PROFILE_GALLERY_PHOTOS)
+          .map((g) => g.asset)
+          .filter((img): img is ImageAsset => Boolean(img?.url));
+        const hydratedCareer = finalProfileDoc.career.map((entry) => {
+          const m = entry.photoMediaId ? savedMediaMap.get(entry.photoMediaId) : undefined;
+          return m?.photo?.url ? { ...entry, photo: m.photo } : entry;
+        });
+        const hydratedAchievements = finalProfileDoc.achievements.map((ach) => {
+          const m = ach.photoMediaId ? savedMediaMap.get(ach.photoMediaId) : undefined;
+          return m?.photo?.url ? { ...ach, photo: m.photo } : ach;
+        });
+        patchCachedPersonProfile(id, {
+          ...finalProfileDoc,
+          ...(hydratedGallery.length > 0 ? { galleryPhotos: hydratedGallery } : {}),
+          career: hydratedCareer,
+          achievements: hydratedAchievements,
+        });
+      } else {
+        invalidatePublicDataCache('peopleProfiles', id);
+      }
+
       setIsModalOpen(false);
-      await fetchPeople(false);
       setSuccessModalTitle(
         editingItem ? 'อัปเดตข้อมูลบุคลากรเรียบร้อยแล้ว' : 'เพิ่มข้อมูลบุคลากรเรียบร้อยแล้ว'
       );
@@ -1707,10 +1904,11 @@ export const AdminPeople: React.FC = () => {
       batch.delete(doc(db, 'peopleProfiles', id));
       batch.delete(doc(db, 'peopleProfiles', id, 'private', 'consent'));
       await batch.commit();
-      invalidatePublicDataCache('people');
+      adminProfileCacheRef.current.delete(id);
+      const nextAfterDelete = previousPeople.filter((p) => p.id !== id);
+      replaceCachedPeopleList(nextAfterDelete);
       invalidatePublicDataCache('peopleProfiles', id);
       setDeleteTarget(null);
-      await fetchPeople(false);
       setSuccessModalTitle('ลบข้อมูลบุคลากรเรียบร้อยแล้ว');
     } catch (err) {
       console.error('Delete person failed:', err);
@@ -1728,6 +1926,7 @@ export const AdminPeople: React.FC = () => {
     setOptimizingImages(true);
     let updatedCount = 0;
     const now = new Date().toISOString();
+    const optimizedMap = new Map<string, { photo: ImageAsset; photoUrl: string }>();
 
     try {
       for (const person of oversizedPeople) {
@@ -1747,16 +1946,23 @@ export const AdminPeople: React.FC = () => {
           });
         }
 
+        const nextUrl = nextAsset.url.startsWith('http') ? nextAsset.url : '';
         await updateDoc(doc(db, 'people', person.id), {
           photo: nextAsset,
-          photoUrl: nextAsset.url.startsWith('http') ? nextAsset.url : '',
+          photoUrl: nextUrl,
           updatedAt: now,
         });
+        optimizedMap.set(person.id, { photo: nextAsset, photoUrl: nextUrl });
         updatedCount += 1;
       }
 
-      invalidatePublicDataCache('people');
-      await fetchPeople(false);
+      const nextList = people.map((p) =>
+        p.id && optimizedMap.has(p.id)
+          ? { ...p, ...optimizedMap.get(p.id)!, updatedAt: now }
+          : p
+      );
+      setPeople(nextList);
+      replaceCachedPeopleList(nextList);
       if (updatedCount > 0) {
         setSuccessModalTitle(`บีบอัดรูปภาพบุคลากร ${updatedCount} รายการเรียบร้อยแล้ว`);
       }
@@ -1934,6 +2140,7 @@ export const AdminPeople: React.FC = () => {
       };
 
       const archivedAdvisorIds: string[] = [];
+      const archivedUpdates = new Map<string, { photo: ImageAsset; photoUrl: string }>();
 
       for (let i = 0; i < targets.length; i++) {
         const person = targets[i];
@@ -1960,12 +2167,20 @@ export const AdminPeople: React.FC = () => {
           }
         }
 
+        const nextArchivedPhotoUrl = compressedPhoto.url.startsWith('http')
+          ? compressedPhoto.url
+          : '';
+        archivedUpdates.set(person.id, {
+          photo: compressedPhoto,
+          photoUrl: nextArchivedPhotoUrl,
+        });
+
         await flushBatch();
         batch.update(doc(db, 'people', person.id), {
           archived: true,
           archivedAt: now,
           photo: compressedPhoto,
-          photoUrl: compressedPhoto.url.startsWith('http') ? compressedPhoto.url : '',
+          photoUrl: nextArchivedPhotoUrl,
           updatedAt: now,
         });
         opCount += 1;
@@ -2024,12 +2239,22 @@ export const AdminPeople: React.FC = () => {
         await batch.commit();
       }
 
-      invalidatePublicDataCache('people');
-      archivedAdvisorIds.forEach((advId) => invalidatePublicDataCache('peopleProfiles', advId));
+      const nextArchivedPeople = sortPeopleList(
+        people.map((p) =>
+          p.id && archivedUpdates.has(p.id)
+            ? { ...p, ...archivedUpdates.get(p.id)!, archived: true, archivedAt: now, updatedAt: now }
+            : p
+        )
+      );
+      setPeople(nextArchivedPeople);
+      replaceCachedPeopleList(nextArchivedPeople);
+      archivedAdvisorIds.forEach((advId) => {
+        adminProfileCacheRef.current.delete(advId);
+        invalidatePublicDataCache('peopleProfiles', advId);
+      });
 
       handleExitSelectionMode();
       setOrderDrafts({});
-      await fetchPeople(false);
       setSuccessModalTitle(
         `จัดเก็บ ${targets.length} รายชื่อลงทำเนียบบุคลากร พร้อมบีบอัดรูปภาพเรียบร้อยแล้ว`
       );
@@ -2055,11 +2280,19 @@ export const AdminPeople: React.FC = () => {
         order: nextOrder,
         updatedAt: now,
       });
-      invalidatePublicDataCache('people');
+      const nextList = sortPeopleList(
+        people.map((p) =>
+          p.id === item.id
+            ? { ...p, archived: false, archivedAt: '', order: nextOrder, updatedAt: now }
+            : p
+        )
+      );
+      setPeople(nextList);
+      replaceCachedPeopleList(nextList);
       if (item.role === 'advisor') {
+        adminProfileCacheRef.current.delete(item.id);
         invalidatePublicDataCache('peopleProfiles', item.id);
       }
-      await fetchPeople(false);
       setSuccessModalTitle(`กู้คืน ${item.name} กลับสู่รายชื่อปัจจุบันเรียบร้อยแล้ว`);
     } catch (err) {
       console.error('Restore person failed:', err);

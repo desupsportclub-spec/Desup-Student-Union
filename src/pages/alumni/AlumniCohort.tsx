@@ -328,7 +328,10 @@ export const AlumniCohort: React.FC = () => {
   const cohortYoutubeId =
     cohort && isValidYouTubeId(cohort.youtubeId) ? cohort.youtubeId.trim() : null;
   const gradYearDisplay = cohort ? formatAcademicYear(cohort.graduationYearTH, lang) : '';
-  const effectiveMemberCount = alumniList.length > 0 ? alumniList.length : cohort?.memberCount || 0;
+  const adminMemberCount =
+    typeof cohort?.memberCount === 'number' && cohort.memberCount > 0
+      ? cohort.memberCount
+      : null;
 
   return (
     <div className="max-w-[1240px] mx-auto px-4 sm:px-6 md:px-12 py-6 sm:py-10 space-y-8 sm:space-y-10">
@@ -388,10 +391,16 @@ export const AlumniCohort: React.FC = () => {
               <LotusDivider className="my-4 !mx-0 max-w-xs" />
 
               <p className="text-xs text-text-muted">
-                <strong className="font-serif text-base text-heading">
-                  <CountUpNumber value={effectiveMemberCount} lang={lang} />
-                </strong>{' '}
-                {t('alumni.membersCountLabel', { count: effectiveMemberCount }).replace(/[\d,]+\s*/, '')}
+                {adminMemberCount !== null ? (
+                  <>
+                    <strong className="font-serif text-base text-heading">
+                      <CountUpNumber value={adminMemberCount} lang={lang} />
+                    </strong>{' '}
+                    {t('alumni.membersCountLabel', { count: adminMemberCount }).replace(/[\d,]+\s*/, '')}
+                  </>
+                ) : (
+                  <span className="italic">{t('alumni.noMemberCountData')}</span>
+                )}
               </p>
             </div>
 
@@ -777,7 +786,7 @@ export const AlumniCohort: React.FC = () => {
                                 asset={member.photoThen}
                                 alt={`${displayName} — ${t('alumni.thenLabel')}`}
                                 targetWidth={420}
-                                className="hidden [@media(hover:hover)]:block absolute inset-0 w-full h-full object-cover"
+                                className="hidden [@media(hover:hover)]:block absolute inset-0 w-full h-full object-cover object-top"
                               />
                             )}
                             <OptimizedImage
@@ -785,7 +794,7 @@ export const AlumniCohort: React.FC = () => {
                               alt={displayName}
                               targetWidth={420}
                               priority={idx < 4}
-                              className={`relative z-10 w-full h-full object-cover transition-opacity duration-500 ease-out ${
+                              className={`relative z-10 w-full h-full object-cover object-top transition-opacity duration-500 ease-out ${
                                 hasDualHover
                                   ? '[@media(hover:hover)]:group-hover:opacity-0'
                                   : ''
