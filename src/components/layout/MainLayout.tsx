@@ -55,6 +55,8 @@ export const MainLayout: React.FC = () => {
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
       orientation: 'vertical',
       smoothWheel: true,
+      prevent: (node) =>
+        Boolean(node.closest('[data-lenis-prevent], [aria-modal="true"], [role="dialog"]')),
     });
 
     let animId = 0;

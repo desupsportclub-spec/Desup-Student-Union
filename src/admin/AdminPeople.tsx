@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   Briefcase,
   Trophy,
+  Warning,
   X,
 } from '@phosphor-icons/react';
 import { db } from '../lib/firebase';
@@ -53,6 +54,12 @@ import { resolveAdvisorGroup } from '../config/site';
 import { SuccessFeedbackModal } from '../components/common/SuccessFeedbackModal';
 import { getCachedPeopleSync, invalidatePublicDataCache } from '../lib/publicDataService';
 import { estimateDocumentUtf8Bytes, recompressDataUrl, uploadImage } from '../lib/imageService';
+import {
+  deleteDraft,
+  getDraft,
+  listDraftTimestampsByPrefix,
+  setDraft,
+} from '../lib/draftStorage';
 import { hasAnyEnTranslation } from '../lib/l10n';
 import { AdminLangTabs, AdminEnStatusBadge, AdminLangMode } from './AdminLangTabs';
 import { computeUniqueCareerYears, resolveAdvisorType } from '../lib/personProfileUtils';
@@ -128,6 +135,65 @@ function isOversizedPersonPhoto(item: PersonItem): boolean {
   return hasDupDataUrl || isTooLargeDataUrl;
 }
 
+interface PeopleFormDraft {
+  modalTab: 'basic' | 'profile';
+  editLang: AdminLangMode;
+  name: string;
+  nameEn: string;
+  role: PersonRole;
+  advisorType: AdvisorType;
+  advisorGroup: AdvisorGroup;
+  position: string;
+  positionEn: string;
+  grade: string;
+  gradeEn: string;
+  headlineTh: string;
+  headlineEn: string;
+  yearTH: string;
+  order: number;
+  photo: ImageAsset;
+  profileTouched: boolean;
+  profilePublished: boolean;
+  publishProfile: boolean;
+  publishContacts: boolean;
+  consentBasis: 'admin_recorded' | 'self';
+  consentedAt: string;
+  evidenceNote: string;
+  sinceYearTH: string;
+  bioTh: string;
+  bioEn: string;
+  profileQuoteTh: string;
+  profileQuoteEn: string;
+  galleryPhotosDraft: ProfileGalleryPhotoItem[];
+  careerDraft: CareerFormItem[];
+  achievementsDraft: AchievementFormItem[];
+  adviseOnDraft: L10n[];
+  skillsDraft: L10n[];
+  contactsDraft: AlumniContacts;
+}
+
+const PEOPLE_DRAFT_PREFIX = 'people:';
+
+function getPersonDraftKey(personId?: string | null): string {
+  return `${PEOPLE_DRAFT_PREFIX}${personId || 'new'}`;
+}
+
+function formatDraftClock(timestamp: number): string {
+  try {
+    return new Date(timestamp).toLocaleTimeString('th-TH', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function sanitizePositiveDim(val?: number): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return undefined;
+  return Math.round(val);
+}
+
 function buildL10nOptional(th: string, en: string): L10n | undefined {
   const t = th.trim();
   const e = en.trim();
@@ -143,10 +209,18 @@ function parseHighlights(thText: string, enText: string): L10n[] {
   const enLines = enText
     .split('\n')
     .map((l) => l.trim());
-  return thLines.slice(0, 15).map((line, i) => ({
-    th: line.slice(0, 300),
-    ...(enLines[i] ? { en: enLines[i].slice(0, 300) } : {}),
-  }));
+  const total = Math.min(15, Math.max(thLines.length, enLines.filter(Boolean).length));
+  const out: L10n[] = [];
+  for (let i = 0; i < total; i++) {
+    const thVal = (thLines[i] || enLines[i] || '').trim();
+    const enVal = (enLines[i] || '').trim();
+    if (!thVal) continue;
+    out.push({
+      th: thVal.slice(0, 300),
+      ...(enVal ? { en: enVal.slice(0, 300) } : {}),
+    });
+  }
+  return out;
 }
 
 function careerToFormItem(
@@ -301,6 +375,30 @@ export const AdminPeople: React.FC = () => {
   const [careerPhotoError, setCareerPhotoError] = useState<Record<string, string>>({});
   const profileFetchSeqRef = useRef(0);
   const loadedMediaIdsRef = useRef<string[]>([]);
+  const modalFormRef = useRef<HTMLFormElement>(null);
+
+  // Auto-save progress states (IndexedDB-backed)
+  const [draftTimestamps, setDraftTimestamps] = useState<Record<string, number>>({});
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle'
+  );
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState<number | null>(null);
+  const [restoredDraftAt, setRestoredDraftAt] = useState<number | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const latestDraftPayloadRef = useRef<{ key: string; data: PeopleFormDraft } | null>(null);
+  const draftDirtyRef = useRef(false);
+  draftDirtyRef.current = draftDirty;
+
+  const markFormDirty = () => {
+    setDraftDirty(true);
+  };
+
+  const scrollFormTop = () => {
+    window.requestAnimationFrame(() => {
+      modalFormRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
 
   const resetProfileDraft = () => {
     setProfileLoading(false);
@@ -377,18 +475,220 @@ export const AdminPeople: React.FC = () => {
     }
   };
 
+  const buildDraftPayload = (): PeopleFormDraft => ({
+    modalTab,
+    editLang,
+    name,
+    nameEn,
+    role,
+    advisorType,
+    advisorGroup,
+    position,
+    positionEn,
+    grade,
+    gradeEn,
+    headlineTh,
+    headlineEn,
+    yearTH,
+    order: Number.isFinite(Number(order)) && Number(order) >= 1 ? Math.floor(Number(order)) : 1,
+    photo,
+    profileTouched,
+    profilePublished,
+    publishProfile,
+    publishContacts,
+    consentBasis,
+    consentedAt,
+    evidenceNote,
+    sinceYearTH,
+    bioTh,
+    bioEn,
+    profileQuoteTh,
+    profileQuoteEn,
+    galleryPhotosDraft,
+    careerDraft,
+    achievementsDraft,
+    adviseOnDraft,
+    skillsDraft,
+    contactsDraft,
+  });
+
+  const activeDraftKey = getPersonDraftKey(editingItem?.id);
+  latestDraftPayloadRef.current = isModalOpen
+    ? { key: activeDraftKey, data: buildDraftPayload() }
+    : null;
+
+  const applyDraftPayload = (draft: PeopleFormDraft) => {
+    setModalTab(draft.modalTab === 'profile' && draft.role === 'advisor' ? 'profile' : 'basic');
+    setEditLang(draft.editLang === 'en' ? 'en' : 'th');
+    setName(draft.name ?? '');
+    setNameEn(draft.nameEn ?? '');
+    setRole(draft.role || 'board');
+    setAdvisorType(draft.advisorType === 'student' ? 'student' : 'teacher');
+    setAdvisorGroup(draft.advisorGroup || 'teacher');
+    setPosition(draft.position ?? '');
+    setPositionEn(draft.positionEn ?? '');
+    setGrade(draft.grade ?? '');
+    setGradeEn(draft.gradeEn ?? '');
+    setHeadlineTh(draft.headlineTh ?? '');
+    setHeadlineEn(draft.headlineEn ?? '');
+    setYearTH(draft.yearTH ?? academicYearTH);
+    setOrder(typeof draft.order === 'number' && draft.order >= 1 ? draft.order : 1);
+    setPhoto(draft.photo || { url: '', alt: '' });
+    setProfileTouched(Boolean(draft.profileTouched));
+    setProfilePublished(Boolean(draft.profilePublished));
+    setPublishProfile(Boolean(draft.publishProfile));
+    setPublishContacts(Boolean(draft.publishContacts));
+    setConsentBasis(draft.consentBasis === 'self' ? 'self' : 'admin_recorded');
+    setConsentedAt(draft.consentedAt ?? '');
+    setEvidenceNote(draft.evidenceNote ?? '');
+    setSinceYearTH(draft.sinceYearTH ?? '');
+    setBioTh(draft.bioTh ?? '');
+    setBioEn(draft.bioEn ?? '');
+    setProfileQuoteTh(draft.profileQuoteTh ?? '');
+    setProfileQuoteEn(draft.profileQuoteEn ?? '');
+    setGalleryPhotosDraft(
+      Array.isArray(draft.galleryPhotosDraft) ? draft.galleryPhotosDraft : []
+    );
+    setCareerDraft(Array.isArray(draft.careerDraft) ? draft.careerDraft : []);
+    setAchievementsDraft(Array.isArray(draft.achievementsDraft) ? draft.achievementsDraft : []);
+    setAdviseOnDraft(Array.isArray(draft.adviseOnDraft) ? draft.adviseOnDraft : []);
+    setSkillsDraft(Array.isArray(draft.skillsDraft) ? draft.skillsDraft : []);
+    setContactsDraft(draft.contactsDraft || {});
+  };
+
+  const flushAutoSaveDraft = async () => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const payload = latestDraftPayloadRef.current;
+    if (!payload || !draftDirtyRef.current) return;
+    try {
+      setAutoSaveStatus('saving');
+      const savedAt = await setDraft(payload.key, payload.data);
+      setLastAutoSavedAt(savedAt);
+      setAutoSaveStatus('saved');
+      setDraftTimestamps((prev) => ({ ...prev, [payload.key]: savedAt }));
+    } catch {
+      setAutoSaveStatus('error');
+    }
+  };
+
   useEffect(() => {
     void fetchPeople(true);
+    void listDraftTimestampsByPrefix(PEOPLE_DRAFT_PREFIX).then((map) => {
+      setDraftTimestamps(map);
+    });
     return () => {
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
       }
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
     };
   }, []);
 
-  const handleOpenCreate = () => {
-    const defaultRole: PersonRole = selectedTab === 'archive' ? 'board' : selectedTab;
-    profileFetchSeqRef.current += 1;
+  // Debounced automatic progress save while editing inside modal
+  useEffect(() => {
+    if (!isModalOpen || !draftDirty || profileLoading) return;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    setAutoSaveStatus('saving');
+    const targetKey = activeDraftKey;
+    const snapshot = latestDraftPayloadRef.current?.data;
+    if (!snapshot) return;
+
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void setDraft(targetKey, snapshot)
+        .then((savedAt) => {
+          setLastAutoSavedAt(savedAt);
+          setAutoSaveStatus('saved');
+          setDraftTimestamps((prev) => ({ ...prev, [targetKey]: savedAt }));
+        })
+        .catch(() => {
+          setAutoSaveStatus('error');
+        });
+    }, 650);
+
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    isModalOpen,
+    draftDirty,
+    profileLoading,
+    activeDraftKey,
+    modalTab,
+    editLang,
+    name,
+    nameEn,
+    role,
+    advisorType,
+    advisorGroup,
+    position,
+    positionEn,
+    grade,
+    gradeEn,
+    headlineTh,
+    headlineEn,
+    yearTH,
+    order,
+    photo,
+    profileTouched,
+    profilePublished,
+    publishProfile,
+    publishContacts,
+    consentBasis,
+    consentedAt,
+    evidenceNote,
+    sinceYearTH,
+    bioTh,
+    bioEn,
+    profileQuoteTh,
+    profileQuoteEn,
+    galleryPhotosDraft,
+    careerDraft,
+    achievementsDraft,
+    adviseOnDraft,
+    skillsDraft,
+    contactsDraft,
+  ]);
+
+  // Flush unsaved draft immediately when Safari/browser hides tab or navigates away
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleVisibilityOrHide = () => {
+      if (draftDirtyRef.current && latestDraftPayloadRef.current) {
+        void setDraft(latestDraftPayloadRef.current.key, latestDraftPayloadRef.current.data);
+      }
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleVisibilityOrHide();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', handleVisibilityOrHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', handleVisibilityOrHide);
+    };
+  }, [isModalOpen]);
+
+  const handleCloseModal = () => {
+    if (draftDirtyRef.current) {
+      void flushAutoSaveDraft();
+    }
+    setIsModalOpen(false);
+  };
+
+  const resetCreateBaseline = (defaultRole: PersonRole) => {
     setEditingItem(null);
     setModalTab('basic');
     setEditLang('th');
@@ -408,10 +708,29 @@ export const AdminPeople: React.FC = () => {
     setOrder(people.filter((p) => !p.archived && p.role === defaultRole).length + 1);
     setPhoto({ url: '', alt: '' });
     resetProfileDraft();
-    setIsModalOpen(true);
   };
 
-  const handleOpenEdit = (item: PersonItem) => {
+  const handleOpenCreate = () => {
+    const defaultRole: PersonRole = selectedTab === 'archive' ? 'board' : selectedTab;
+    const reqSeq = ++profileFetchSeqRef.current;
+    resetCreateBaseline(defaultRole);
+    setDraftDirty(false);
+    setAutoSaveStatus('idle');
+    setLastAutoSavedAt(null);
+    setRestoredDraftAt(null);
+    setIsModalOpen(true);
+
+    const draftKey = getPersonDraftKey(null);
+    void getDraft<PeopleFormDraft>(draftKey).then((saved) => {
+      if (profileFetchSeqRef.current !== reqSeq || !saved) return;
+      applyDraftPayload(saved.data);
+      setRestoredDraftAt(saved.updatedAt);
+      setLastAutoSavedAt(saved.updatedAt);
+      setAutoSaveStatus('saved');
+    });
+  };
+
+  const handleOpenEdit = (item: PersonItem, skipLocalDraft = false) => {
     const reqSeq = ++profileFetchSeqRef.current;
     setEditingItem(item);
     setModalTab('basic');
@@ -431,11 +750,19 @@ export const AdminPeople: React.FC = () => {
     setHeadlineEn(item.headline?.en || '');
     setYearTH(item.yearTH || academicYearTH);
     setOrder(item.order || 1);
-    setPhoto(item.photo || (item.photoUrl ? { url: item.photoUrl, alt: item.name } : { url: '', alt: '' }));
+    setPhoto(
+      item.photo || (item.photoUrl ? { url: item.photoUrl, alt: item.name } : { url: '', alt: '' })
+    );
     resetProfileDraft();
     if (item.quote) setProfileQuoteTh(item.quote);
     if (item.quoteEn) setProfileQuoteEn(item.quoteEn);
+    setDraftDirty(false);
+    setAutoSaveStatus('idle');
+    setLastAutoSavedAt(null);
+    setRestoredDraftAt(null);
     setIsModalOpen(true);
+
+    const draftKey = getPersonDraftKey(item.id);
 
     if (item.role === 'advisor' && item.id) {
       setProfileLoading(true);
@@ -443,7 +770,8 @@ export const AdminPeople: React.FC = () => {
         getDoc(doc(db, 'peopleProfiles', item.id)),
         getDoc(doc(db, 'peopleProfiles', item.id, 'private', 'consent')),
         getDocs(collection(db, 'peopleProfiles', item.id, 'media')),
-      ]).then(([profileRes, privateRes, mediaRes]) => {
+        skipLocalDraft ? Promise.resolve(null) : getDraft<PeopleFormDraft>(draftKey),
+      ]).then(([profileRes, privateRes, mediaRes, draftRes]) => {
         if (profileFetchSeqRef.current !== reqSeq) return;
         const mediaMap = new Map<string, PersonProfileMedia>();
         const mediaByAchievementId = new Map<string, { mediaId: string; photo: ImageAsset }>();
@@ -540,19 +868,63 @@ export const AdminPeople: React.FC = () => {
           const priv = privateRes.value.data() as PersonProfileConsentPrivate;
           setEvidenceNote(priv.evidenceNote || '');
         }
+
+        if (draftRes.status === 'fulfilled' && draftRes.value) {
+          applyDraftPayload(draftRes.value.data);
+          setRestoredDraftAt(draftRes.value.updatedAt);
+          setLastAutoSavedAt(draftRes.value.updatedAt);
+          setAutoSaveStatus('saved');
+        }
         setProfileLoading(false);
+      });
+    } else if (!skipLocalDraft && item.id) {
+      void getDraft<PeopleFormDraft>(draftKey).then((saved) => {
+        if (profileFetchSeqRef.current !== reqSeq || !saved) return;
+        applyDraftPayload(saved.data);
+        setRestoredDraftAt(saved.updatedAt);
+        setLastAutoSavedAt(saved.updatedAt);
+        setAutoSaveStatus('saved');
       });
     }
   };
 
-  const buildCareerPayload = (): { entries: CareerEntry[]; error?: string } => {
+  const handleDiscardRestoredDraft = async () => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const targetKey = getPersonDraftKey(editingItem?.id);
+    await deleteDraft(targetKey);
+    setDraftTimestamps((prev) => {
+      if (!(targetKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetKey];
+      return next;
+    });
+    setDraftDirty(false);
+    setRestoredDraftAt(null);
+    setLastAutoSavedAt(null);
+    setAutoSaveStatus('idle');
+    if (editingItem) {
+      handleOpenEdit(editingItem, true);
+    } else {
+      const defaultRole: PersonRole = selectedTab === 'archive' ? 'board' : selectedTab;
+      resetCreateBaseline(defaultRole);
+    }
+  };
+
+  const buildCareerPayload = (): {
+    entries: CareerEntry[];
+    error?: string;
+    requireLang?: AdminLangMode;
+  } => {
     if (careerDraft.length > 40) {
       return { entries: [], error: 'ประวัติการทำงานต้องไม่เกิน 40 รายการ' };
     }
     const entries: CareerEntry[] = [];
     for (let i = 0; i < careerDraft.length; i++) {
       const c = careerDraft[i];
-      const idxLabel = `ประวัติการทำงานรายการที่ ${i + 1}`;
+      const idxLabel = `เส้นทางการทำงาน ช่วงที่ ${i + 1}`;
       const fromY = parseInt(c.fromYearTH.trim(), 10);
       if (!Number.isFinite(fromY) || fromY < 2400 || fromY > 2700) {
         return { entries: [], error: `${idxLabel}: กรุณาระบุปีเริ่ม (พ.ศ.) ระหว่าง 2400–2700` };
@@ -569,13 +941,21 @@ export const AdminPeople: React.FC = () => {
         }
       }
       if (!c.roleTh.trim()) {
-        return { entries: [], error: `${idxLabel}: กรุณากรอกบทบาท / ตำแหน่ง (ภาษาไทย)` };
+        return {
+          entries: [],
+          error: `${idxLabel}: กรุณากรอกบทบาท / ตำแหน่ง (ภาษาไทย) ก่อนบันทึก`,
+          requireLang: 'th',
+        };
       }
       if (c.roleTh.trim().length > 200 || c.roleEn.trim().length > 200) {
         return { entries: [], error: `${idxLabel}: ชื่อบทบาทต้องไม่เกิน 200 ตัวอักษร` };
       }
       if (!c.orgTh.trim()) {
-        return { entries: [], error: `${idxLabel}: กรุณากรอกหน่วยงาน / ฝ่าย (ภาษาไทย)` };
+        return {
+          entries: [],
+          error: `${idxLabel}: กรุณากรอกหน่วยงาน / ฝ่าย (ภาษาไทย) ก่อนบันทึก`,
+          requireLang: 'th',
+        };
       }
       if (c.orgTh.trim().length > 200 || c.orgEn.trim().length > 200) {
         return { entries: [], error: `${idxLabel}: ชื่อหน่วยงานต้องไม่เกิน 200 ตัวอักษร` };
@@ -606,16 +986,24 @@ export const AdminPeople: React.FC = () => {
     return { entries };
   };
 
-  const buildAchievementsPayload = (): { entries: Achievement[]; error?: string } => {
+  const buildAchievementsPayload = (): {
+    entries: Achievement[];
+    error?: string;
+    requireLang?: AdminLangMode;
+  } => {
     if (achievementsDraft.length > 50) {
       return { entries: [], error: 'รายการผลงานและรางวัลต้องไม่เกิน 50 รายการ' };
     }
     const entries: Achievement[] = [];
     for (let i = 0; i < achievementsDraft.length; i++) {
       const a = achievementsDraft[i];
-      const idxLabel = `ผลงาน/รางวัลรายการที่ ${i + 1}`;
+      const idxLabel = `รางวัลที่ ${i + 1}`;
       if (!a.titleTh.trim()) {
-        return { entries: [], error: `${idxLabel}: กรุณากรอกชื่อผลงาน / รางวัล (ภาษาไทย)` };
+        return {
+          entries: [],
+          error: `${idxLabel}: กรุณากรอกชื่อผลงาน / รางวัล (ภาษาไทย) ก่อนบันทึก`,
+          requireLang: 'th',
+        };
       }
       if (a.titleTh.trim().length > 300 || a.titleEn.trim().length > 300) {
         return { entries: [], error: `${idxLabel}: ชื่อผลงานต้องไม่เกิน 300 ตัวอักษร` };
@@ -758,7 +1146,6 @@ export const AdminPeople: React.FC = () => {
   };
 
   const performSave = async () => {
-    if (!name.trim() || !position.trim()) return;
     if (profileLoading) {
       setFormError('กำลังโหลดข้อมูลประวัติเดิม กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
@@ -767,13 +1154,37 @@ export const AdminPeople: React.FC = () => {
       setFormError('กำลังประมวลผลรูปภาพ กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
       return;
     }
+
+    if (!yearTH.trim()) {
+      setModalTab('basic');
+      setFormError('กรุณากรอกปีการศึกษา (พ.ศ.) ในแท็บ "ข้อมูลพื้นฐาน"');
+      scrollFormTop();
+      return;
+    }
+    if (!name.trim()) {
+      setModalTab('basic');
+      setEditLang('th');
+      setFormError('กรุณากรอกชื่อ-นามสกุล (ภาษาไทย) ในแท็บ "ข้อมูลพื้นฐาน"');
+      scrollFormTop();
+      return;
+    }
+    if (!position.trim()) {
+      setModalTab('basic');
+      setEditLang('th');
+      setFormError('กรุณากรอกตำแหน่ง (ภาษาไทย) ในแท็บ "ข้อมูลพื้นฐาน"');
+      scrollFormTop();
+      return;
+    }
+
     setFormError(null);
 
     if (name.trim().length > 200 || nameEn.trim().length > 200) {
+      setModalTab('basic');
       setFormError('ชื่อ-นามสกุลต้องไม่เกิน 200 ตัวอักษร');
       return;
     }
     if (position.trim().length > 200 || positionEn.trim().length > 200) {
+      setModalTab('basic');
       setFormError('ตำแหน่งต้องไม่เกิน 200 ตัวอักษร');
       return;
     }
@@ -802,6 +1213,7 @@ export const AdminPeople: React.FC = () => {
       if (profilePublished && !publishProfile) {
         setModalTab('profile');
         setFormError('กรุณายืนยันความยินยอมในการเผยแพร่ประวัติ (PDPA) ก่อนเปิดเผยแพร่สาธารณะ');
+        scrollFormTop();
         return;
       }
 
@@ -837,6 +1249,7 @@ export const AdminPeople: React.FC = () => {
       const careerRes = buildCareerPayload();
       if (careerRes.error) {
         setModalTab('profile');
+        if (careerRes.requireLang) setEditLang(careerRes.requireLang);
         setFormError(careerRes.error);
         return;
       }
@@ -844,6 +1257,7 @@ export const AdminPeople: React.FC = () => {
       const achRes = buildAchievementsPayload();
       if (achRes.error) {
         setModalTab('profile');
+        if (achRes.requireLang) setEditLang(achRes.requireLang);
         setFormError(achRes.error);
         return;
       }
@@ -931,12 +1345,16 @@ export const AdminPeople: React.FC = () => {
       };
     }
 
+    const safePhotoW = sanitizePositiveDim(photo.width);
+    const safePhotoH = sanitizePositiveDim(photo.height);
     const normalizedPhoto: ImageAsset = {
-      url: photo.url,
+      url: photo.url || '',
       alt: name.trim(),
-      ...(photo.width ? { width: photo.width } : {}),
-      ...(photo.height ? { height: photo.height } : {}),
+      ...(safePhotoW ? { width: safePhotoW } : {}),
+      ...(safePhotoH ? { height: safePhotoH } : {}),
     };
+    const safeOrder =
+      Number.isFinite(Number(order)) && Number(order) >= 1 ? Math.floor(Number(order)) : 1;
     const now = new Date().toISOString();
     const headlineObj = buildL10nOptional(headlineTh.slice(0, 300), headlineEn.slice(0, 300));
     const syncedAdvisorGroup: AdvisorGroup =
@@ -966,7 +1384,7 @@ export const AdminPeople: React.FC = () => {
       yearTH: (yearTH.trim() || academicYearTH).slice(0, 10),
       quote: profileQuoteTh.trim().slice(0, 1000),
       quoteEn: profileQuoteEn.trim().slice(0, 1000),
-      order: Number(order) || 1,
+      order: safeOrder,
       photo: normalizedPhoto,
       // Only mirror external HTTP URLs so base64 payloads are never stored twice in Firestore
       photoUrl: normalizedPhoto.url.startsWith('http') ? normalizedPhoto.url : '',
@@ -981,7 +1399,8 @@ export const AdminPeople: React.FC = () => {
     };
 
     if (estimateDocumentUtf8Bytes(personDoc) > 950_000) {
-      setFormError('ขนาดรูปภาพใหญ่เกินกว่าที่ฐานข้อมูลรองรับ กรุณาเลือกรูปใหม่ที่มีขนาดเล็กลง');
+      setModalTab('basic');
+      setFormError('ขนาดรูปภาพบุคคลใหญ่เกินกว่าที่ฐานข้อมูลรองรับ กรุณาเลือกรูปใหม่ที่มีขนาดเล็กลง');
       return;
     }
 
@@ -996,7 +1415,7 @@ export const AdminPeople: React.FC = () => {
           p.id !== id
       )
       .sort((a, b) => (a.order || 999) - (b.order || 999));
-    const targetIndex = Math.max(0, Math.min(sameRoleOthers.length, (Number(order) || 1) - 1));
+    const targetIndex = Math.max(0, Math.min(sameRoleOthers.length, safeOrder - 1));
     sameRoleOthers.splice(targetIndex, 0, savedItem);
 
     const updatedOrdersMap = new Map<string, number>();
@@ -1020,77 +1439,78 @@ export const AdminPeople: React.FC = () => {
     setPeople(optimisticList);
 
     try {
-      const BATCH_LIMIT = 400;
-      let batch = writeBatch(db);
-      let opCount = 0;
-
-      const commitIfFull = async () => {
-        if (opCount >= BATCH_LIMIT) {
-          await batch.commit();
-          batch = writeBatch(db);
-          opCount = 0;
-        }
-      };
-
+      // Phase 1: Commit core person + profile + consent documents first so parent exists
+      const coreBatch = writeBatch(db);
       const finalPersonDoc: PersonItem = {
         ...personDoc,
         order: updatedOrdersMap.get(id) || personDoc.order,
       };
-      batch.set(doc(db, 'people', id), finalPersonDoc);
-      opCount += 1;
+      coreBatch.set(doc(db, 'people', id), finalPersonDoc);
 
       sameRoleOthers.forEach((p, index) => {
         const expectedOrder = index + 1;
         if (p.id && p.id !== id && p.order !== expectedOrder) {
-          batch.update(doc(db, 'people', p.id), {
+          coreBatch.update(doc(db, 'people', p.id), {
             order: expectedOrder,
             updatedAt: now,
           });
-          opCount += 1;
         }
       });
 
       if (role === 'advisor' && profilePayload && privateConsentPayload) {
-        batch.set(doc(db, 'peopleProfiles', id), {
+        coreBatch.set(doc(db, 'peopleProfiles', id), {
           ...profilePayload,
           personId: id,
           updatedAt: now,
         });
-        opCount += 1;
-
-        batch.set(doc(db, 'peopleProfiles', id, 'private', 'consent'), {
+        coreBatch.set(doc(db, 'peopleProfiles', id, 'private', 'consent'), {
           ...privateConsentPayload,
           updatedAt: now,
         });
-        opCount += 1;
+      }
 
-        // Persist profile gallery media docs (up to 8), 1 photo per career entry & achievement, removing deleted media docs cleanly
+      await coreBatch.commit();
+
+      // Phase 2: Commit media attachments in byte-budgeted batches (< 1.5MB & <= 6 ops each)
+      if (role === 'advisor' && profilePayload) {
         const activeMediaIds = new Set<string>();
-        const mediaOps: Array<() => void> = [];
+        const mediaOps: Array<{
+          type: 'set' | 'delete';
+          mediaId: string;
+          payload?: Omit<PersonProfileMedia, 'id'>;
+          approxBytes: number;
+        }> = [];
 
         galleryPhotosDraft.slice(0, MAX_PROFILE_GALLERY_PHOTOS).forEach((p, pIdx) => {
+          if (!p.asset?.url) return;
           activeMediaIds.add(p.mediaId);
+          const w = sanitizePositiveDim(p.asset.width);
+          const h = sanitizePositiveDim(p.asset.height);
           const cleanPhoto: ImageAsset = {
             url: p.asset.url,
             alt: (p.asset.alt || name.trim() || 'ภาพประกอบประวัติ').slice(0, 300),
-            ...(typeof p.asset.width === 'number' ? { width: p.asset.width } : {}),
-            ...(typeof p.asset.height === 'number' ? { height: p.asset.height } : {}),
+            ...(w ? { width: w } : {}),
+            ...(h ? { height: h } : {}),
           };
-          const mediaDocPayload: Omit<PersonProfileMedia, 'id' | 'achievementId' | 'careerId'> = {
+          const mediaDocPayload: Omit<PersonProfileMedia, 'id'> = {
             personId: id,
             photo: cleanPhoto,
             order: pIdx,
             updatedAt: now,
           };
-          mediaOps.push(() => {
-            batch.set(doc(db, 'peopleProfiles', id, 'media', p.mediaId), mediaDocPayload);
-            opCount += 1;
+          mediaOps.push({
+            type: 'set',
+            mediaId: p.mediaId,
+            payload: mediaDocPayload,
+            approxBytes: cleanPhoto.url.length + 512,
           });
         });
 
         careerDraft.forEach((careerItem) => {
           if (!careerItem.photoMediaId || !careerItem.photo?.url) return;
           activeMediaIds.add(careerItem.photoMediaId);
+          const w = sanitizePositiveDim(careerItem.photo.width);
+          const h = sanitizePositiveDim(careerItem.photo.height);
           const cleanPhoto: ImageAsset = {
             url: careerItem.photo.url,
             alt: (
@@ -1099,12 +1519,8 @@ export const AdminPeople: React.FC = () => {
               name.trim() ||
               'ภาพประกอบเส้นทางการทำงาน'
             ).slice(0, 300),
-            ...(typeof careerItem.photo.width === 'number'
-              ? { width: careerItem.photo.width }
-              : {}),
-            ...(typeof careerItem.photo.height === 'number'
-              ? { height: careerItem.photo.height }
-              : {}),
+            ...(w ? { width: w } : {}),
+            ...(h ? { height: h } : {}),
           };
           const mediaDocPayload: Omit<PersonProfileMedia, 'id'> = {
             personId: id,
@@ -1113,26 +1529,27 @@ export const AdminPeople: React.FC = () => {
             order: 0,
             updatedAt: now,
           };
-          mediaOps.push(() => {
-            batch.set(
-              doc(db, 'peopleProfiles', id, 'media', careerItem.photoMediaId!),
-              mediaDocPayload
-            );
-            opCount += 1;
+          mediaOps.push({
+            type: 'set',
+            mediaId: careerItem.photoMediaId,
+            payload: mediaDocPayload,
+            approxBytes: cleanPhoto.url.length + 512,
           });
         });
 
         achievementsDraft.forEach((ach) => {
           if (!ach.photoMediaId || !ach.photo?.url) return;
           activeMediaIds.add(ach.photoMediaId);
+          const w = sanitizePositiveDim(ach.photo.width);
+          const h = sanitizePositiveDim(ach.photo.height);
           const cleanPhoto: ImageAsset = {
             url: ach.photo.url,
             alt: (ach.photo.alt || ach.titleTh.trim() || name.trim() || 'ภาพประกอบรางวัล').slice(
               0,
               300
             ),
-            ...(typeof ach.photo.width === 'number' ? { width: ach.photo.width } : {}),
-            ...(typeof ach.photo.height === 'number' ? { height: ach.photo.height } : {}),
+            ...(w ? { width: w } : {}),
+            ...(h ? { height: h } : {}),
           };
           const mediaDocPayload: Omit<PersonProfileMedia, 'id'> = {
             personId: id,
@@ -1141,30 +1558,67 @@ export const AdminPeople: React.FC = () => {
             order: 0,
             updatedAt: now,
           };
-          mediaOps.push(() => {
-            batch.set(doc(db, 'peopleProfiles', id, 'media', ach.photoMediaId!), mediaDocPayload);
-            opCount += 1;
+          mediaOps.push({
+            type: 'set',
+            mediaId: ach.photoMediaId,
+            payload: mediaDocPayload,
+            approxBytes: cleanPhoto.url.length + 512,
           });
         });
 
         for (const oldMediaId of loadedMediaIdsRef.current) {
           if (!activeMediaIds.has(oldMediaId)) {
-            mediaOps.push(() => {
-              batch.delete(doc(db, 'peopleProfiles', id, 'media', oldMediaId));
-              opCount += 1;
+            mediaOps.push({
+              type: 'delete',
+              mediaId: oldMediaId,
+              approxBytes: 128,
             });
           }
         }
 
-        for (const runOp of mediaOps) {
-          await commitIfFull();
-          runOp();
+        const MAX_MEDIA_BATCH_OPS = 6;
+        const MAX_MEDIA_BATCH_BYTES = 1_500_000;
+        let mediaBatch = writeBatch(db);
+        let opsInBatch = 0;
+        let bytesInBatch = 0;
+
+        for (const op of mediaOps) {
+          if (
+            opsInBatch >= MAX_MEDIA_BATCH_OPS ||
+            (opsInBatch > 0 && bytesInBatch + op.approxBytes > MAX_MEDIA_BATCH_BYTES)
+          ) {
+            await mediaBatch.commit();
+            mediaBatch = writeBatch(db);
+            opsInBatch = 0;
+            bytesInBatch = 0;
+          }
+
+          const ref = doc(db, 'peopleProfiles', id, 'media', op.mediaId);
+          if (op.type === 'set' && op.payload) {
+            mediaBatch.set(ref, op.payload);
+          } else {
+            mediaBatch.delete(ref);
+          }
+          opsInBatch += 1;
+          bytesInBatch += op.approxBytes;
+        }
+
+        if (opsInBatch > 0) {
+          await mediaBatch.commit();
         }
       }
 
-      if (opCount > 0) {
-        await batch.commit();
-      }
+      // Clear saved local draft once committed to Firestore
+      const savedDraftKey = getPersonDraftKey(editingItem?.id);
+      await deleteDraft(savedDraftKey);
+      setDraftTimestamps((prev) => {
+        if (!(savedDraftKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[savedDraftKey];
+        return next;
+      });
+      setDraftDirty(false);
+      setRestoredDraftAt(null);
 
       invalidatePublicDataCache('people');
       invalidatePublicDataCache('peopleProfiles', id);
@@ -1176,17 +1630,35 @@ export const AdminPeople: React.FC = () => {
     } catch (err) {
       console.error('Save person failed:', err);
       setPeople(previousPeople);
-      const rawMsg = err instanceof Error ? err.message : '';
-      if (
-        rawMsg.toLowerCase().includes('exceeds the maximum allowed size') ||
-        rawMsg.toLowerCase().includes('resource-exhausted')
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+          ? err.code.toLowerCase()
+          : '';
+      const rawMsg = err instanceof Error ? err.message.toLowerCase() : '';
+
+      if (code === 'permission-denied' || rawMsg.includes('permission')) {
+        setFormError(
+          'ไม่มีสิทธิ์บันทึก หรือข้อมูลบางช่องไม่ตรงเงื่อนไขความปลอดภัย (กรุณาตรวจสอบแท็บพื้นฐานและ PDPA หรือเข้าสู่ระบบผู้ดูแลใหม่)'
+        );
+      } else if (
+        rawMsg.includes('exceeds the maximum allowed size') ||
+        code === 'resource-exhausted' ||
+        rawMsg.includes('resource-exhausted')
       ) {
         setFormError(
-          'ข้อมูลมีขนาดใหญ่เกิน 1MB กรุณาอัปโหลดรูปใหม่อีกครั้งเพื่อให้ระบบบีบอัดให้เล็กลง'
+          'ข้อมูลหรือรูปภาพมีขนาดใหญ่เกินขีดจำกัด กรุณาลดจำนวนหรือเลือกอัปโหลดรูปใหม่อีกครั้ง'
+        );
+      } else if (
+        code === 'unavailable' ||
+        rawMsg.includes('offline') ||
+        rawMsg.includes('network')
+      ) {
+        setFormError(
+          'การเชื่อมต่อเซิร์ฟเวอร์ขาดช่วงชั่วคราว ความคืบหน้าของคุณถูกบันทึกไว้ในเครื่องแล้ว กรุณากดบันทึกอีกครั้ง'
         );
       } else {
         setFormError(
-          'ไม่สามารถบันทึกข้อมูลได้ กรุณาตรวจสอบข้อมูลที่กรอก อินเทอร์เน็ต หรือสิทธิ์ผู้ดูแลแล้วลองใหม่'
+          'ไม่สามารถบันทึกข้อมูลได้ กรุณาตรวจสอบข้อมูลที่กรอกหรือลองกดบันทึกอีกครั้ง (ความคืบหน้าถูกเซฟไว้ในเครื่องแล้ว)'
         );
       }
     } finally {
@@ -1196,7 +1668,6 @@ export const AdminPeople: React.FC = () => {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !position.trim()) return;
     void performSave();
   };
 
@@ -1712,6 +2183,7 @@ export const AdminPeople: React.FC = () => {
   const handleAddCareerEntry = () => {
     if (careerDraft.length >= 40) return;
     setProfileTouched(true);
+    markFormDirty();
     setCareerDraft((prev) => [
       {
         id: createLocalEntryId('career'),
@@ -1736,6 +2208,7 @@ export const AdminPeople: React.FC = () => {
     val: string
   ) => {
     setProfileTouched(true);
+    markFormDirty();
     setCareerDraft((prev) =>
       prev.map((entry, i) => (i === idx ? { ...entry, [field]: val } : entry))
     );
@@ -1745,6 +2218,7 @@ export const AdminPeople: React.FC = () => {
     const nextIdx = idx + dir;
     if (nextIdx < 0 || nextIdx >= careerDraft.length) return;
     setProfileTouched(true);
+    markFormDirty();
     setCareerDraft((prev) => {
       const copy = [...prev];
       const [item] = copy.splice(idx, 1);
@@ -1756,6 +2230,7 @@ export const AdminPeople: React.FC = () => {
   const handleRemoveCareer = (idx: number) => {
     const removedId = careerDraft[idx]?.id;
     setProfileTouched(true);
+    markFormDirty();
     setCareerDraft((prev) => prev.filter((_, i) => i !== idx));
     if (removedId) {
       setCareerPhotoError((prev) => {
@@ -1794,6 +2269,7 @@ export const AdminPeople: React.FC = () => {
       });
       const mediaId = targetCareer.photoMediaId || createLocalEntryId('careermedia');
       setProfileTouched(true);
+      markFormDirty();
       setCareerDraft((prev) =>
         prev.map((item) =>
           item.id === careerId ? { ...item, photoMediaId: mediaId, photo: asset } : item
@@ -1814,6 +2290,7 @@ export const AdminPeople: React.FC = () => {
     const targetCareer = careerDraft[careerIdx];
     if (!targetCareer) return;
     setProfileTouched(true);
+    markFormDirty();
     setCareerDraft((prev) =>
       prev.map((item, i) =>
         i === careerIdx ? { ...item, photoMediaId: undefined, photo: undefined } : item
@@ -1866,6 +2343,7 @@ export const AdminPeople: React.FC = () => {
 
       if (addedPhotos.length > 0) {
         setProfileTouched(true);
+        markFormDirty();
         setGalleryPhotosDraft((prev) =>
           [...prev, ...addedPhotos].slice(0, MAX_PROFILE_GALLERY_PHOTOS)
         );
@@ -1885,6 +2363,7 @@ export const AdminPeople: React.FC = () => {
     const nextIdx = photoIdx + dir;
     if (nextIdx < 0 || nextIdx >= galleryPhotosDraft.length) return;
     setProfileTouched(true);
+    markFormDirty();
     setGalleryPhotosDraft((prev) => {
       const copy = [...prev];
       const [moved] = copy.splice(photoIdx, 1);
@@ -1895,6 +2374,7 @@ export const AdminPeople: React.FC = () => {
 
   const handleRemoveGalleryPhoto = (photoIdx: number) => {
     setProfileTouched(true);
+    markFormDirty();
     setGalleryPhotoError(null);
     setGalleryPhotosDraft((prev) => prev.filter((_, i) => i !== photoIdx));
   };
@@ -1903,6 +2383,7 @@ export const AdminPeople: React.FC = () => {
   const handleAddAchievement = () => {
     if (achievementsDraft.length >= 50) return;
     setProfileTouched(true);
+    markFormDirty();
     setAchievementsDraft((prev) => [
       {
         id: createLocalEntryId('ach'),
@@ -1923,6 +2404,7 @@ export const AdminPeople: React.FC = () => {
     val: string
   ) => {
     setProfileTouched(true);
+    markFormDirty();
     setAchievementsDraft((prev) =>
       prev.map((item, i) => (i === idx ? { ...item, [field]: val } : item))
     );
@@ -1931,6 +2413,7 @@ export const AdminPeople: React.FC = () => {
   const handleRemoveAchievement = (idx: number) => {
     const removedId = achievementsDraft[idx]?.id;
     setProfileTouched(true);
+    markFormDirty();
     setAchievementsDraft((prev) => prev.filter((_, i) => i !== idx));
     if (removedId) {
       setAchievementPhotoError((prev) => {
@@ -1965,6 +2448,7 @@ export const AdminPeople: React.FC = () => {
       });
       const mediaId = targetAch.photoMediaId || createLocalEntryId('achmedia');
       setProfileTouched(true);
+      markFormDirty();
       setAchievementsDraft((prev) =>
         prev.map((item) =>
           item.id === achId ? { ...item, photoMediaId: mediaId, photo: asset } : item
@@ -1985,6 +2469,7 @@ export const AdminPeople: React.FC = () => {
     const targetAch = achievementsDraft[achIdx];
     if (!targetAch) return;
     setProfileTouched(true);
+    markFormDirty();
     setAchievementsDraft((prev) =>
       prev.map((item, i) =>
         i === achIdx ? { ...item, photoMediaId: undefined, photo: undefined } : item
@@ -2005,6 +2490,7 @@ export const AdminPeople: React.FC = () => {
       if (!th || adviseOnDraft.length >= 30) return;
       const en = newAdviseEn.trim().slice(0, 150);
       setProfileTouched(true);
+      markFormDirty();
       setAdviseOnDraft((prev) => [...prev, { th, ...(en ? { en } : {}) }]);
       setNewAdviseTh('');
       setNewAdviseEn('');
@@ -2013,6 +2499,7 @@ export const AdminPeople: React.FC = () => {
       if (!th || skillsDraft.length >= 30) return;
       const en = newSkillEn.trim().slice(0, 150);
       setProfileTouched(true);
+      markFormDirty();
       setSkillsDraft((prev) => [...prev, { th, ...(en ? { en } : {}) }]);
       setNewSkillTh('');
       setNewSkillEn('');
@@ -2021,6 +2508,7 @@ export const AdminPeople: React.FC = () => {
 
   const handleRemoveTag = (target: 'adviseOn' | 'skills', idx: number) => {
     setProfileTouched(true);
+    markFormDirty();
     if (target === 'adviseOn') {
       setAdviseOnDraft((prev) => prev.filter((_, i) => i !== idx));
     } else {
@@ -2045,9 +2533,14 @@ export const AdminPeople: React.FC = () => {
 
         <button
           onClick={handleOpenCreate}
-          className="px-5 py-2.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors shadow-sm self-start sm:self-auto"
+          className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand text-brand-contrast text-xs font-medium rounded-sm hover:bg-brand-hover transition-colors shadow-sm self-start sm:self-auto"
         >
-          + เพิ่มข้อมูลบุคคล
+          <span>+ เพิ่มข้อมูลบุคคล</span>
+          {Boolean(draftTimestamps[getPersonDraftKey(null)]) && (
+            <span className="px-1.5 py-0.5 text-[10px] rounded-sm bg-gold text-anchor-bg font-semibold">
+              มีแบบร่าง
+            </span>
+          )}
         </button>
       </div>
 
@@ -2207,7 +2700,14 @@ export const AdminPeople: React.FC = () => {
                               </div>
                             </td>
                             <td className="py-3 px-4 font-medium text-text">
-                              <div>{item.name}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>{item.name}</span>
+                                {item.id && Boolean(draftTimestamps[getPersonDraftKey(item.id)]) && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded-sm bg-warning-bg border border-warning/35 text-warning font-medium">
+                                    มีแบบร่าง
+                                  </span>
+                                )}
+                              </div>
                               {item.nameEn && (
                                 <div className="text-[10px] text-text-muted mt-0.5">
                                   EN: {item.nameEn}
@@ -2438,7 +2938,14 @@ export const AdminPeople: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3 px-4 font-medium text-text">
-                          <div>{item.name}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{item.name}</span>
+                            {item.id && Boolean(draftTimestamps[getPersonDraftKey(item.id)]) && (
+                              <span className="text-[10px] px-1.5 py-0.2 rounded-sm bg-warning-bg border border-warning/35 text-warning font-medium">
+                                มีแบบร่าง
+                              </span>
+                            )}
+                          </div>
                           {item.nameEn && (
                             <div className="text-[10px] text-text-muted mt-0.5">
                               EN: {item.nameEn}
@@ -2595,7 +3102,7 @@ export const AdminPeople: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={handleCloseModal}
                 className="text-text-muted hover:text-heading px-2 py-1"
               >
                 ✕
@@ -2653,9 +3160,28 @@ export const AdminPeople: React.FC = () => {
             )}
 
             <form
+              id="admin-people-form"
+              ref={modalFormRef}
+              noValidate
               onSubmit={handleSave}
-              className="flex-1 overflow-y-auto p-6 space-y-5 text-xs"
+              className="flex-1 min-h-0 overflow-y-auto p-6 space-y-5 text-xs"
             >
+              {restoredDraftAt && (
+                <div className="p-3 bg-info-bg border border-info/30 rounded-sm flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-heading font-medium">
+                    กู้คืนความคืบหน้าที่บันทึกไว้อัตโนมัติ (เมื่อ {formatDraftClock(restoredDraftAt)} น.)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleDiscardRestoredDraft()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 border border-gold-border/40 bg-surface-elevated text-heading hover:border-gold rounded-sm text-[11px] font-medium transition-colors cursor-pointer"
+                  >
+                    <ArrowCounterClockwise size={12} weight="light" />
+                    <span>{editingItem ? 'ใช้ข้อมูลเดิมจากระบบ' : 'ล้างแบบร่าง'}</span>
+                  </button>
+                </div>
+              )}
+
               {formError && (
                 <div className="p-3 bg-error-bg border-l-2 border-error text-xs text-error">
                   {formError}
@@ -2671,6 +3197,7 @@ export const AdminPeople: React.FC = () => {
                       value={role}
                       onChange={(e) => {
                         const nextRole = e.target.value as PersonRole;
+                        markFormDirty();
                         setRole(nextRole);
                         if (nextRole !== 'advisor') {
                           setModalTab('basic');
@@ -2691,10 +3218,13 @@ export const AdminPeople: React.FC = () => {
                     <input
                       type="text"
                       value={yearTH}
-                      onChange={(e) => setYearTH(e.target.value)}
+                      onChange={(e) => {
+                        markFormDirty();
+                        setYearTH(e.target.value);
+                      }}
                       maxLength={10}
-                      className="w-full input-underline"
-                      required
+                      placeholder="เช่น 2569"
+                      className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold font-mono"
                     />
                   </div>
                 </div>
@@ -2708,6 +3238,7 @@ export const AdminPeople: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
+                          markFormDirty();
                           setAdvisorType('teacher');
                           setAdvisorGroup('teacher');
                         }}
@@ -2725,6 +3256,7 @@ export const AdminPeople: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
+                          markFormDirty();
                           setAdvisorType('student');
                           setAdvisorGroup('experienced_student');
                         }}
@@ -2759,10 +3291,13 @@ export const AdminPeople: React.FC = () => {
                     <input
                       type="text"
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      onChange={(e) => {
+                        markFormDirty();
+                        setName(e.target.value);
+                      }}
                       maxLength={200}
-                      className="w-full input-underline"
-                      required
+                      placeholder="เช่น นายสมชาย ใจดี"
+                      className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                     />
                   </div>
 
@@ -2773,10 +3308,13 @@ export const AdminPeople: React.FC = () => {
                     <input
                       type="text"
                       value={position}
-                      onChange={(e) => setPosition(e.target.value)}
+                      onChange={(e) => {
+                        markFormDirty();
+                        setPosition(e.target.value);
+                      }}
                       maxLength={200}
-                      className="w-full input-underline"
-                      required
+                      placeholder="เช่น ที่ปรึกษาฝ่ายกิจกรรมนักเรียน"
+                      className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                     />
                   </div>
 
@@ -2789,10 +3327,13 @@ export const AdminPeople: React.FC = () => {
                         <input
                           type="text"
                           value={headlineTh}
-                          onChange={(e) => setHeadlineTh(e.target.value)}
+                          onChange={(e) => {
+                            markFormDirty();
+                            setHeadlineTh(e.target.value);
+                          }}
                           maxLength={300}
                           placeholder="เช่น ดูแลยุทธศาสตร์กิจกรรมพัฒนาผู้เรียนมากว่า 5 ปีการศึกษา"
-                          className="w-full input-underline"
+                          className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                         />
                       </div>
 
@@ -2803,10 +3344,13 @@ export const AdminPeople: React.FC = () => {
                         <input
                           type="text"
                           value={grade}
-                          onChange={(e) => setGrade(e.target.value)}
+                          onChange={(e) => {
+                            markFormDirty();
+                            setGrade(e.target.value);
+                          }}
                           maxLength={50}
                           placeholder="เช่น ศิษย์เก่า รุ่นที่ 10 หรือ มัธยมศึกษาปีที่ 6/1"
-                          className="w-full input-underline"
+                          className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                         />
                       </div>
                     </>
@@ -2821,9 +3365,13 @@ export const AdminPeople: React.FC = () => {
                     <input
                       type="text"
                       value={nameEn}
-                      onChange={(e) => setNameEn(e.target.value)}
+                      onChange={(e) => {
+                        markFormDirty();
+                        setNameEn(e.target.value);
+                      }}
                       maxLength={200}
-                      className="w-full input-underline"
+                      placeholder="e.g. Somchai Jaidee"
+                      className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                     />
                   </div>
 
@@ -2834,9 +3382,13 @@ export const AdminPeople: React.FC = () => {
                     <input
                       type="text"
                       value={positionEn}
-                      onChange={(e) => setPositionEn(e.target.value)}
+                      onChange={(e) => {
+                        markFormDirty();
+                        setPositionEn(e.target.value);
+                      }}
                       maxLength={200}
-                      className="w-full input-underline"
+                      placeholder="e.g. Student Activities Advisor"
+                      className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                     />
                   </div>
 
@@ -2849,9 +3401,12 @@ export const AdminPeople: React.FC = () => {
                         <input
                           type="text"
                           value={headlineEn}
-                          onChange={(e) => setHeadlineEn(e.target.value)}
+                          onChange={(e) => {
+                            markFormDirty();
+                            setHeadlineEn(e.target.value);
+                          }}
                           maxLength={300}
-                          className="w-full input-underline"
+                          className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                         />
                       </div>
 
@@ -2862,9 +3417,12 @@ export const AdminPeople: React.FC = () => {
                         <input
                           type="text"
                           value={gradeEn}
-                          onChange={(e) => setGradeEn(e.target.value)}
+                          onChange={(e) => {
+                            markFormDirty();
+                            setGradeEn(e.target.value);
+                          }}
                           maxLength={50}
-                          className="w-full input-underline"
+                          className="w-full border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                         />
                       </div>
                     </>
@@ -2875,7 +3433,10 @@ export const AdminPeople: React.FC = () => {
                   <label className="block font-semibold text-heading mb-1">รูปถ่ายบุคคล</label>
                   <ImageUploader
                     value={photo}
-                    onChange={(asset) => setPhoto(asset)}
+                    onChange={(asset) => {
+                      markFormDirty();
+                      setPhoto(asset);
+                    }}
                     aspectRatioLabel="สัดส่วนแนวตั้ง 4:5 (ความละเอียดสูง)"
                     folder="people_photos"
                     maxDimension={1080}
@@ -2890,9 +3451,12 @@ export const AdminPeople: React.FC = () => {
                   <input
                     type="number"
                     value={order}
-                    onChange={(e) => setOrder(Number(e.target.value))}
+                    onChange={(e) => {
+                      markFormDirty();
+                      setOrder(Number(e.target.value));
+                    }}
                     min={1}
-                    className="w-24 input-underline font-mono"
+                    className="w-28 border border-gold-border/35 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold font-mono"
                   />
                 </div>
               </div>
@@ -2921,6 +3485,7 @@ export const AdminPeople: React.FC = () => {
                               onChange={(e) => {
                                 const checked = e.target.checked;
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setPublishProfile(checked);
                                 if (!checked) setProfilePublished(false);
                               }}
@@ -2949,6 +3514,7 @@ export const AdminPeople: React.FC = () => {
                               checked={profilePublished && publishProfile}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setProfilePublished(e.target.checked);
                               }}
                               className="mt-0.5 accent-brand"
@@ -2973,6 +3539,7 @@ export const AdminPeople: React.FC = () => {
                               value={consentBasis}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setConsentBasis(e.target.value as 'admin_recorded' | 'self');
                               }}
                               className="w-full border border-gold-border/30 bg-surface-elevated text-text p-2 rounded-sm focus:outline-none focus:border-gold"
@@ -2990,6 +3557,7 @@ export const AdminPeople: React.FC = () => {
                               checked={publishContacts}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setPublishContacts(e.target.checked);
                               }}
                               className="mt-0.5 accent-brand"
@@ -3015,6 +3583,7 @@ export const AdminPeople: React.FC = () => {
                             value={evidenceNote}
                             onChange={(e) => {
                               setProfileTouched(true);
+                              markFormDirty();
                               setEvidenceNote(e.target.value);
                             }}
                             placeholder="เช่น ได้รับคำยินยอมทาง LINE / เอกสารลงนามเมื่อ..."
@@ -3045,9 +3614,10 @@ export const AdminPeople: React.FC = () => {
                               value={sinceYearTH}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setSinceYearTH(e.target.value);
                               }}
-                              className="w-full input-underline font-mono"
+                              className="w-full border border-gold-border/35 bg-surface-elevated text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold font-mono"
                             />
                           </div>
                           <div className="sm:col-span-2 text-[11px] text-text-muted">
@@ -3069,6 +3639,7 @@ export const AdminPeople: React.FC = () => {
                               value={bioTh}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setBioTh(e.target.value);
                               }}
                               placeholder="แนะนำบทบาท ประสบการณ์ และความถนัด..."
@@ -3085,9 +3656,11 @@ export const AdminPeople: React.FC = () => {
                               value={profileQuoteTh}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setProfileQuoteTh(e.target.value);
                               }}
-                              className="w-full input-underline"
+                              placeholder="เช่น ทำทุกกิจกรรมให้เกิดคุณค่าต่อผู้เรียน..."
+                              className="w-full border border-gold-border/35 bg-surface-elevated text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                             />
                           </div>
                         </div>
@@ -3103,6 +3676,7 @@ export const AdminPeople: React.FC = () => {
                               value={bioEn}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setBioEn(e.target.value);
                               }}
                               className="w-full border border-gold-border/30 bg-surface-elevated text-text p-2.5 rounded-sm focus:outline-none focus:border-gold leading-relaxed"
@@ -3118,9 +3692,10 @@ export const AdminPeople: React.FC = () => {
                               value={profileQuoteEn}
                               onChange={(e) => {
                                 setProfileTouched(true);
+                                markFormDirty();
                                 setProfileQuoteEn(e.target.value);
                               }}
-                              className="w-full input-underline"
+                              className="w-full border border-gold-border/35 bg-surface-elevated text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                             />
                           </div>
                         </div>
@@ -3309,7 +3884,7 @@ export const AdminPeople: React.FC = () => {
                                       onChange={(e) =>
                                         handleUpdateCareerField(idx, 'fromYearTH', e.target.value)
                                       }
-                                      className="w-full input-underline font-mono"
+                                      className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold font-mono"
                                     />
                                   </div>
                                   <div>
@@ -3325,7 +3900,7 @@ export const AdminPeople: React.FC = () => {
                                       onChange={(e) =>
                                         handleUpdateCareerField(idx, 'toYearTH', e.target.value)
                                       }
-                                      className="w-full input-underline font-mono"
+                                      className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold font-mono"
                                     />
                                   </div>
                                 </div>
@@ -3344,7 +3919,8 @@ export const AdminPeople: React.FC = () => {
                                           onChange={(e) =>
                                             handleUpdateCareerField(idx, 'roleTh', e.target.value)
                                           }
-                                          className="w-full input-underline"
+                                          placeholder="เช่น ที่ปรึกษาฝ่ายกิจกรรม"
+                                          className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                         />
                                       </div>
                                       <div>
@@ -3358,7 +3934,8 @@ export const AdminPeople: React.FC = () => {
                                           onChange={(e) =>
                                             handleUpdateCareerField(idx, 'orgTh', e.target.value)
                                           }
-                                          className="w-full input-underline"
+                                          placeholder="เช่น องค์การนักเรียน"
+                                          className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                         />
                                       </div>
                                     </div>
@@ -3397,6 +3974,18 @@ export const AdminPeople: React.FC = () => {
                                   </div>
                                 ) : (
                                   <div className="space-y-2.5">
+                                    {(!entry.roleTh.trim() || !entry.orgTh.trim()) && (
+                                      <p className="text-[11px] text-warning bg-warning-bg/70 border border-warning/30 px-2.5 py-1.5 rounded-sm flex flex-wrap items-center justify-between gap-2">
+                                        <span>ช่วงนี้ยังไม่ได้กรอกบทบาท/หน่วยงานในภาษาไทย (จำเป็นต้องกรอกก่อนบันทึก)</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditLang('th')}
+                                          className="underline font-semibold text-heading cursor-pointer"
+                                        >
+                                          สลับไปกรอกภาษาไทย
+                                        </button>
+                                      </p>
+                                    )}
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                       <div>
                                         <label className="block text-[11px] font-medium text-heading mb-1">
@@ -3409,7 +3998,8 @@ export const AdminPeople: React.FC = () => {
                                           onChange={(e) =>
                                             handleUpdateCareerField(idx, 'roleEn', e.target.value)
                                           }
-                                          className="w-full input-underline"
+                                          placeholder="e.g. Student Activities Advisor"
+                                          className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                         />
                                       </div>
                                       <div>
@@ -3423,7 +4013,8 @@ export const AdminPeople: React.FC = () => {
                                           onChange={(e) =>
                                             handleUpdateCareerField(idx, 'orgEn', e.target.value)
                                           }
-                                          className="w-full input-underline"
+                                          placeholder="e.g. DESUP Student Union"
+                                          className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                         />
                                       </div>
                                     </div>
@@ -3621,7 +4212,7 @@ export const AdminPeople: React.FC = () => {
                                       onChange={(e) =>
                                         handleUpdateAchievementField(idx, 'yearTH', e.target.value)
                                       }
-                                      className="w-full input-underline font-mono"
+                                      className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold font-mono"
                                     />
                                   </div>
                                   <div>
@@ -3661,7 +4252,8 @@ export const AdminPeople: React.FC = () => {
                                             e.target.value
                                           )
                                         }
-                                        className="w-full input-underline"
+                                        placeholder="เช่น รางวัลครูที่ปรึกษาดีเด่น"
+                                        className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                       />
                                     </div>
                                     <div>
@@ -3679,12 +4271,25 @@ export const AdminPeople: React.FC = () => {
                                             e.target.value
                                           )
                                         }
-                                        className="w-full input-underline"
+                                        placeholder="เช่น โรงเรียนสาธิตมหาวิทยาลัยพะเยา"
+                                        className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                       />
                                     </div>
                                   </div>
                                 ) : (
                                   <div className="space-y-2">
+                                    {!ach.titleTh.trim() && (
+                                      <p className="text-[11px] text-warning bg-warning-bg/70 border border-warning/30 px-2.5 py-1.5 rounded-sm flex flex-wrap items-center justify-between gap-2">
+                                        <span>รางวัลนี้ยังไม่ได้กรอกชื่อรางวัลภาษาไทย (จำเป็นต้องกรอกก่อนบันทึก)</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditLang('th')}
+                                          className="underline font-semibold text-heading cursor-pointer"
+                                        >
+                                          สลับไปกรอกภาษาไทย
+                                        </button>
+                                      </p>
+                                    )}
                                     <div>
                                       <label className="block text-[11px] font-medium text-heading mb-1">
                                         Award / Achievement Title (English)
@@ -3700,7 +4305,8 @@ export const AdminPeople: React.FC = () => {
                                             e.target.value
                                           )
                                         }
-                                        className="w-full input-underline"
+                                        placeholder="e.g. Outstanding Advisor Award"
+                                        className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                       />
                                     </div>
                                       <div>
@@ -3718,7 +4324,7 @@ export const AdminPeople: React.FC = () => {
                                               e.target.value
                                             )
                                           }
-                                          className="w-full input-underline"
+                                          className="w-full border border-gold-border/30 bg-surface text-text px-2.5 py-2 rounded-sm focus:outline-none focus:border-gold"
                                         />
                                       </div>
                                     </div>
@@ -3866,7 +4472,7 @@ export const AdminPeople: React.FC = () => {
                                 }
                               }}
                               placeholder="หัวข้อภาษาไทย (เช่น การเขียนโครงการ)"
-                              className="w-full input-underline"
+                              className="w-full px-2.5 py-2 text-xs bg-surface-elevated/60 border border-gold-border/35 rounded-sm text-heading placeholder:text-text-subtle/70 focus:outline-none focus:border-brand"
                             />
                             <div className="flex gap-2">
                               <input
@@ -3881,7 +4487,7 @@ export const AdminPeople: React.FC = () => {
                                   }
                                 }}
                                 placeholder="English label (ไม่บังคับ)"
-                                className="flex-1 input-underline"
+                                className="flex-1 px-2.5 py-2 text-xs bg-surface-elevated/60 border border-gold-border/35 rounded-sm text-heading placeholder:text-text-subtle/70 focus:outline-none focus:border-brand"
                               />
                               <button
                                 type="button"
@@ -3934,7 +4540,7 @@ export const AdminPeople: React.FC = () => {
                                 }
                               }}
                               placeholder="ทักษะภาษาไทย (เช่น การนิเทศโครงการ)"
-                              className="w-full input-underline"
+                              className="w-full px-2.5 py-2 text-xs bg-surface-elevated/60 border border-gold-border/35 rounded-sm text-heading placeholder:text-text-subtle/70 focus:outline-none focus:border-brand"
                             />
                             <div className="flex gap-2">
                               <input
@@ -3949,7 +4555,7 @@ export const AdminPeople: React.FC = () => {
                                   }
                                 }}
                                 placeholder="English label (ไม่บังคับ)"
-                                className="flex-1 input-underline"
+                                className="flex-1 px-2.5 py-2 text-xs bg-surface-elevated/60 border border-gold-border/35 rounded-sm text-heading placeholder:text-text-subtle/70 focus:outline-none focus:border-brand"
                               />
                               <button
                                 type="button"
@@ -3995,14 +4601,17 @@ export const AdminPeople: React.FC = () => {
                                   value={val}
                                   onChange={(e) => {
                                     setProfileTouched(true);
+                                    markFormDirty();
                                     setContactsDraft((prev) => ({
                                       ...prev,
                                       [p.key]: e.target.value,
                                     }));
                                   }}
                                   placeholder={p.placeholder}
-                                  className={`w-full input-underline disabled:opacity-50 ${
-                                    invalid ? 'border-b-error text-error' : ''
+                                  className={`w-full border bg-surface-elevated text-text px-2.5 py-2 rounded-sm focus:outline-none disabled:opacity-50 ${
+                                    invalid
+                                      ? 'border-error text-error'
+                                      : 'border-gold-border/35 focus:border-gold'
                                   }`}
                                 />
                                 {invalid && (
@@ -4019,37 +4628,68 @@ export const AdminPeople: React.FC = () => {
                   )}
                 </div>
               )}
+            </form>
 
-              {/* Footer Actions */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gold-border/20">
-                {role === 'advisor' && modalTab === 'basic' && (
-                  <button
-                    type="button"
-                    onClick={() => setModalTab('profile')}
-                    className="px-3.5 py-2 border border-gold-border/40 text-accent hover:bg-brand-soft/40 rounded-sm transition-colors text-xs font-medium"
-                  >
-                    ถัดไป: กรอกประวัติโดยละเอียด →
-                  </button>
-                )}
+            {/* Pinned Modal Footer (always visible without scrolling) */}
+            <div className="shrink-0 border-t border-gold-border/20 bg-surface-elevated px-6 py-3.5 space-y-2.5 text-xs">
+              {formError && (
+                <div className="p-2.5 bg-error-bg border-l-2 border-error text-xs text-error flex items-start gap-2 rounded-r-sm">
+                  <Warning size={15} weight="bold" className="shrink-0 mt-0.5" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  {role === 'advisor' && modalTab === 'basic' && (
+                    <button
+                      type="button"
+                      onClick={() => setModalTab('profile')}
+                      className="px-3.5 py-2 border border-gold-border/40 text-accent hover:bg-brand-soft/40 rounded-sm transition-colors text-xs font-medium cursor-pointer"
+                    >
+                      ถัดไป: กรอกประวัติโดยละเอียด →
+                    </button>
+                  )}
+
+                  {autoSaveStatus === 'saving' && (
+                    <span className="text-[11px] text-text-muted">
+                      กำลังบันทึกความคืบหน้าอัตโนมัติ...
+                    </span>
+                  )}
+                  {autoSaveStatus === 'saved' && lastAutoSavedAt && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-success font-medium">
+                      <Check size={12} weight="bold" />
+                      <span>
+                        บันทึกความคืบหน้าอัตโนมัติแล้ว · {formatDraftClock(lastAutoSavedAt)} น.
+                      </span>
+                    </span>
+                  )}
+                  {autoSaveStatus === 'error' && (
+                    <span className="text-[11px] text-warning">
+                      ไม่สามารถบันทึกความคืบหน้าลงเครื่องนี้ได้
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-3 ml-auto">
                   <button
                     type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 border border-gold-border/30 text-text rounded-sm hover:bg-bg-alt transition-colors"
+                    onClick={handleCloseModal}
+                    className="px-4 py-2 border border-gold-border/30 text-text rounded-sm hover:bg-bg-alt transition-colors cursor-pointer"
                   >
                     ยกเลิก
                   </button>
                   <button
                     type="submit"
+                    form="admin-people-form"
                     disabled={saving || profileLoading}
-                    className="px-6 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors"
+                    className="px-6 py-2 bg-brand text-brand-contrast rounded-sm hover:bg-brand-hover disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {saving ? 'กำลังบันทึก...' : editingItem ? 'ยืนยัน' : 'บันทึก'}
                   </button>
                 </div>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}

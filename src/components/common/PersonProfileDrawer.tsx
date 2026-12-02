@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -149,9 +150,11 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
   // Keyboard navigation & Escape handling for achievement photo lightbox
   useEffect(() => {
     if (!lightbox) return;
-    const prevOverflow = mode === 'page' ? document.body.style.overflow : null;
+    const prevBodyOverflow = mode === 'page' ? document.body.style.overflow : null;
+    const prevHtmlOverflow = mode === 'page' ? document.documentElement.style.overflow : null;
     if (mode === 'page') {
       document.body.style.overflow = 'hidden';
+      document.documentElement.style.overflow = 'hidden';
     }
 
     const handleLightboxKey = (e: KeyboardEvent) => {
@@ -177,18 +180,21 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     window.addEventListener('keydown', handleLightboxKey, true);
     return () => {
       window.removeEventListener('keydown', handleLightboxKey, true);
-      if (mode === 'page' && prevOverflow !== null) {
-        document.body.style.overflow = prevOverflow;
+      if (mode === 'page') {
+        if (prevBodyOverflow !== null) document.body.style.overflow = prevBodyOverflow;
+        if (prevHtmlOverflow !== null) document.documentElement.style.overflow = prevHtmlOverflow;
       }
     };
   }, [lightbox, mode]);
 
-  // Focus trap, body scroll lock, Escape, and focus restoration in Drawer mode
+  // Focus trap, html+body scroll lock, Escape, and focus restoration in Drawer mode
   useEffect(() => {
     if (mode !== 'drawer') return;
     const prevActive = restoreFocusEl || (document.activeElement as HTMLElement | null);
-    const prevOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
 
     const focusTimer = window.setTimeout(() => {
       closeBtnRef.current?.focus();
@@ -222,7 +228,8 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       if (prevActive && typeof prevActive.focus === 'function') {
         window.requestAnimationFrame(() => prevActive.focus());
       }
@@ -907,13 +914,14 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     const activePhoto = lightbox.photos[lightbox.index] || lightbox.photos[0];
     const hasMultiple = lightbox.photos.length > 1;
 
-    return (
+    const lightboxContent = (
       <div
         role="dialog"
         aria-modal="true"
         aria-label={lightbox.title}
+        data-lenis-prevent
         onClick={() => setLightbox(null)}
-        className="print-hide fixed inset-0 z-[80] bg-anchor-bg-deep/92 backdrop-blur-xs flex flex-col justify-between p-4 sm:p-6"
+        className="print-hide fixed inset-0 z-[80] bg-anchor-bg-deep/92 backdrop-blur-xs flex flex-col justify-between p-4 sm:p-6 overscroll-contain"
       >
         {/* Top bar */}
         <div
@@ -1026,6 +1034,11 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
         )}
       </div>
     );
+
+    if (typeof document !== 'undefined') {
+      return createPortal(lightboxContent, document.body);
+    }
+    return lightboxContent;
   };
 
   if (mode === 'page') {
@@ -1064,10 +1077,11 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
     ? { y: '100%' }
     : { x: '100%' };
 
-  return (
+  const drawerContent = (
     <>
       <div
-        className={`person-profile-drawer-shell fixed inset-0 ${zIndexClassName} flex justify-end items-end sm:items-stretch`}
+        data-lenis-prevent
+        className={`person-profile-drawer-shell fixed inset-0 ${zIndexClassName} flex justify-end items-end sm:items-stretch overscroll-contain`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={person ? headingId : undefined}
@@ -1094,7 +1108,7 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
             duration: prefersReduced ? 0.15 : 0.45,
             ease: [0.22, 1, 0.36, 1],
           }}
-          className="person-profile-drawer-sheet relative z-10 w-full sm:max-w-[560px] h-[100dvh] sm:h-full bg-surface drawer-double-gold-edge flex flex-col overflow-hidden"
+          className="person-profile-drawer-sheet relative z-10 w-full sm:max-w-[560px] h-[100dvh] max-h-[100dvh] bg-surface drawer-double-gold-edge flex flex-col overflow-hidden"
         >
           {/* Top bar */}
           <div className="print-hide flex items-center justify-between gap-3 px-5 sm:px-7 py-4 border-b border-gold-border/25 bg-surface/95 shrink-0">
@@ -1114,7 +1128,14 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
           </div>
 
           {/* Scrollable body */}
-          <div ref={scrollBodyRef} className="person-profile-drawer-body flex-1 overflow-y-auto px-5 sm:px-7 py-6">
+          <div
+            ref={scrollBodyRef}
+            data-lenis-prevent
+            data-lenis-prevent-wheel
+            data-lenis-prevent-touch
+            tabIndex={-1}
+            className="person-profile-drawer-body flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-7 py-6 focus:outline-none"
+          >
             {renderBody()}
           </div>
         </motion.div>
@@ -1122,4 +1143,9 @@ export const PersonProfileDrawer: React.FC<PersonProfileDrawerProps> = ({
       {renderLightbox()}
     </>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(drawerContent, document.body);
+  }
+  return drawerContent;
 };
