@@ -4,8 +4,8 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
-import { SpeakerHigh, SpeakerSlash, List, X } from '@phosphor-icons/react';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { SpeakerHigh, SpeakerSlash, List, X, CaretDown } from '@phosphor-icons/react';
 import { useAdminAuth } from './AdminAuthContext';
 import { AdminLogin } from './AdminLogin';
 import { Emblem } from '../components/common/Emblem';
@@ -34,7 +34,8 @@ import {
   CohortIcon,
   AlumniRosterIcon,
   AlumniInboxIcon,
-  SongsIcon
+  SongsIcon,
+  DisciplineIcon
 } from '../components/admin/AdminIcons';
 
 const PendingBadge: React.FC<{ count: number; pulseTick: number }> = ({ count, pulseTick }) => {
@@ -63,7 +64,7 @@ const PendingBadge: React.FC<{ count: number; pulseTick: number }> = ({ count, p
 };
 
 const AdminLayoutShell: React.FC = () => {
-  const { user, role, logout, isAdmin } = useAdminAuth();
+  const { user, role, logout, isAdmin, isSuperAdmin } = useAdminAuth();
   const { pendingCount, pulseTick, soundEnabled, toggleSound, indexError } = usePendingComplaints();
   const {
     totalPendingCount: alumniPendingCount,
@@ -73,9 +74,57 @@ const AdminLayoutShell: React.FC = () => {
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
+  interface NavLinkItem {
+    type?: 'link';
+    path: string;
+    label: string;
+    icon: React.ReactNode;
+    exact?: boolean;
+    showAlumniBadge?: boolean;
+    showPendingBadge?: boolean;
+  }
+
+  interface NavGroupItem {
+    type: 'group';
+    id: 'news-events' | 'alumni';
+    label: string;
+    icon: React.ReactNode;
+    children: NavLinkItem[];
+    showAlumniBadge?: boolean;
+  }
+
+  type NavEntry = NavLinkItem | NavGroupItem;
+
+  const isLinkActive = (item: NavLinkItem) =>
+    item.exact ? location.pathname === item.path : location.pathname.startsWith(item.path);
+
+  const isNewsEventsPath = (pathname: string) =>
+    pathname.startsWith('/admin/banners') ||
+    pathname.startsWith('/admin/news') ||
+    pathname.startsWith('/admin/events');
+
+  const isAlumniPath = (pathname: string) =>
+    pathname.startsWith('/admin/cohorts') ||
+    pathname === '/admin/alumni' ||
+    pathname.startsWith('/admin/alumni-inbox');
+
+  const [openGroups, setOpenGroups] = useState<Record<'news-events' | 'alumni', boolean>>(() => ({
+    'news-events': isNewsEventsPath(location.pathname),
+    alumni: isAlumniPath(location.pathname),
+  }));
+
   useEffect(() => {
     installAudioUnlock();
   }, []);
+
+  useEffect(() => {
+    if (isNewsEventsPath(location.pathname)) {
+      setOpenGroups((prev) => (prev['news-events'] ? prev : { ...prev, 'news-events': true }));
+    }
+    if (isAlumniPath(location.pathname)) {
+      setOpenGroups((prev) => (prev.alumni ? prev : { ...prev, alumni: true }));
+    }
+  }, [location.pathname]);
 
   if (!user) return null;
 
@@ -89,23 +138,148 @@ const AdminLayoutShell: React.FC = () => {
     role === 'super_admin' ? 'bg-brand text-brand-contrast' :
     role === 'admin' ? 'bg-gold text-anchor-bg' : 'bg-brand-soft text-accent';
 
-  const navItems = [
+  const navEntries: NavEntry[] = [
     { path: '/admin', label: 'ภาพรวมระบบ', icon: <DashboardIcon />, exact: true },
-    { path: '/admin/banners', label: 'แบนเนอร์หน้าแรก', icon: <BannersIcon /> },
-    { path: '/admin/news', label: 'จัดการข่าวสาร', icon: <NewsIcon /> },
-    { path: '/admin/events', label: 'ปฏิทินกิจกรรม', icon: <CalendarIcon /> },
+    {
+      type: 'group',
+      id: 'news-events',
+      label: 'ข่าวสารและกิจกรรม',
+      icon: <NewsIcon />,
+      children: [
+        { path: '/admin/banners', label: 'แบนเนอร์หน้าแรก', icon: <BannersIcon /> },
+        { path: '/admin/news', label: 'จัดการข่าวสาร', icon: <NewsIcon /> },
+        { path: '/admin/events', label: 'ปฏิทินกิจกรรม', icon: <CalendarIcon /> },
+      ],
+    },
     { path: '/admin/downloads', label: 'เอกสารดาวน์โหลด', icon: <DocumentIcon /> },
     { path: '/admin/people', label: 'บุคลากร/ทำเนียบ', icon: <UsersIcon /> },
     { path: '/admin/songs', label: 'บทเพลงของโรงเรียน', icon: <SongsIcon /> },
-    { path: '/admin/cohorts', label: 'รุ่นศิษย์เก่า', icon: <CohortIcon /> },
-    { path: '/admin/alumni', label: 'ทำเนียบศิษย์เก่า', icon: <AlumniRosterIcon />, exact: true },
-    { path: '/admin/alumni-inbox', label: 'กล่องรับศิษย์เก่า', icon: <AlumniInboxIcon />, showAlumniBadge: true },
+    {
+      type: 'group',
+      id: 'alumni',
+      label: 'ทำเนียบรุ่น',
+      icon: <CohortIcon />,
+      showAlumniBadge: true,
+      children: [
+        { path: '/admin/cohorts', label: 'รุ่นศิษย์เก่า', icon: <CohortIcon /> },
+        { path: '/admin/alumni', label: 'ทำเนียบศิษย์เก่า', icon: <AlumniRosterIcon />, exact: true },
+        { path: '/admin/alumni-inbox', label: 'กล่องรับศิษย์เก่า', icon: <AlumniInboxIcon />, showAlumniBadge: true },
+      ],
+    },
     { path: '/admin/complaints', label: 'เรื่องร้องเรียน/เสนอแนะ', icon: <ComplaintsIcon />, showPendingBadge: true },
+    ...(isSuperAdmin ? [
+      { path: '/admin/discipline', label: 'เข้าแถวสาย', icon: <DisciplineIcon /> }
+    ] : []),
     ...(isAdmin ? [
       { path: '/admin/settings', label: 'ตั้งค่าเว็บไซต์', icon: <SettingsIcon /> },
       { path: '/admin/users', label: 'ผู้ดูแลระบบและสิทธิ์', icon: <SecurityIcon /> }
     ] : [])
   ];
+
+  const toggleGroup = (id: 'news-events' | 'alumni') => {
+    setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const renderNavEntries = (isMobile = false) =>
+    navEntries.map((entry) => {
+      if (entry.type === 'group') {
+        const isOpen = openGroups[entry.id];
+        const hasActiveChild = entry.children.some((child) => isLinkActive(child));
+
+        return (
+          <div key={entry.id} className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => toggleGroup(entry.id)}
+              aria-expanded={isOpen}
+              className={`w-full flex items-center gap-3 px-3 py-2 text-xs rounded-sm transition-colors cursor-pointer ${
+                hasActiveChild && !isOpen
+                  ? 'bg-brand-soft text-accent font-semibold border-l-2 border-gold'
+                  : hasActiveChild
+                  ? 'text-accent font-semibold hover:bg-bg-alt'
+                  : 'text-text-muted hover:bg-bg-alt hover:text-heading'
+              }`}
+            >
+              <span className={`shrink-0 ${hasActiveChild ? 'text-accent' : 'text-text-muted'}`}>
+                {entry.icon}
+              </span>
+              <span className="truncate flex-1 text-left">{entry.label}</span>
+              {!isOpen && entry.showAlumniBadge && alumniPendingCount > 0 && (
+                <PendingBadge count={alumniPendingCount} pulseTick={alumniPulseTick} />
+              )}
+              <CaretDown
+                size={13}
+                weight="bold"
+                aria-hidden="true"
+                className={`shrink-0 transition-transform duration-200 ${
+                  isOpen ? 'rotate-180 text-gold-text' : 'text-text-muted/80'
+                }`}
+              />
+            </button>
+
+            {isOpen && (
+              <div className="ml-5 pl-2.5 border-l border-gold-border/25 space-y-0.5 py-0.5">
+                {entry.children.map((child) => {
+                  const active = isLinkActive(child);
+                  return (
+                    <Link
+                      key={child.path}
+                      to={child.path}
+                      onClick={isMobile ? () => setMobileSidebarOpen(false) : undefined}
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 text-xs rounded-sm transition-colors ${
+                        active
+                          ? 'bg-brand-soft text-accent font-semibold border-l-2 border-gold -ml-[2px]'
+                          : isMobile
+                          ? 'text-text-muted hover:bg-brand-soft/60 hover:text-heading'
+                          : 'text-text-muted hover:bg-bg-alt hover:text-heading'
+                      }`}
+                    >
+                      <span className={`shrink-0 ${active ? 'text-accent' : 'text-text-muted'}`}>
+                        {child.icon}
+                      </span>
+                      <span className="truncate">{child.label}</span>
+                      {child.showAlumniBadge && (
+                        <PendingBadge count={alumniPendingCount} pulseTick={alumniPulseTick} />
+                      )}
+                      {child.showPendingBadge && (
+                        <PendingBadge count={pendingCount} pulseTick={pulseTick} />
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      const active = isLinkActive(entry);
+      return (
+        <Link
+          key={entry.path}
+          to={entry.path}
+          onClick={isMobile ? () => setMobileSidebarOpen(false) : undefined}
+          className={`flex items-center gap-3 px-3 py-2 text-xs rounded-sm transition-colors ${
+            active
+              ? 'bg-brand-soft text-accent font-semibold border-l-2 border-gold'
+              : isMobile
+              ? 'text-text-muted hover:bg-brand-soft/60 hover:text-heading'
+              : 'text-text-muted hover:bg-bg-alt hover:text-heading'
+          }`}
+        >
+          <span className={`shrink-0 ${active ? 'text-accent' : 'text-text-muted'}`}>
+            {entry.icon}
+          </span>
+          <span className="truncate">{entry.label}</span>
+          {entry.showAlumniBadge && (
+            <PendingBadge count={alumniPendingCount} pulseTick={alumniPulseTick} />
+          )}
+          {entry.showPendingBadge && (
+            <PendingBadge count={pendingCount} pulseTick={pulseTick} />
+          )}
+        </Link>
+      );
+    });
 
   return (
     <div className="min-h-screen bg-bg-alt flex text-text font-sans">
@@ -142,34 +316,7 @@ const AdminLayoutShell: React.FC = () => {
 
           {/* Nav Items */}
           <nav className="p-3 space-y-1">
-            {navItems.map((item) => {
-              const active = item.exact
-                ? location.pathname === item.path
-                : location.pathname.startsWith(item.path);
-
-              return (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  className={`flex items-center gap-3 px-3 py-2 text-xs rounded-sm transition-colors ${
-                    active
-                      ? 'bg-brand-soft text-accent font-semibold border-l-2 border-gold'
-                      : 'text-text-muted hover:bg-bg-alt hover:text-heading'
-                  }`}
-                >
-                  <span className={`${active ? 'text-accent' : 'text-text-muted'}`}>
-                    {item.icon}
-                  </span>
-                  <span className="truncate">{item.label}</span>
-                  {item.showAlumniBadge && (
-                    <PendingBadge count={alumniPendingCount} pulseTick={alumniPulseTick} />
-                  )}
-                  {item.showPendingBadge && (
-                    <PendingBadge count={pendingCount} pulseTick={pulseTick} />
-                  )}
-                </Link>
-              );
-            })}
+            {renderNavEntries(false)}
           </nav>
         </div>
 
@@ -256,32 +403,8 @@ const AdminLayoutShell: React.FC = () => {
 
         {/* Mobile Sidebar Overlay */}
         {mobileSidebarOpen && (
-          <div className="md:hidden bg-surface-elevated border-b border-gold-border/25 p-4 space-y-2">
-            {navItems.map((item) => {
-              const active = item.exact
-                ? location.pathname === item.path
-                : location.pathname.startsWith(item.path);
-
-              return (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onClick={() => setMobileSidebarOpen(false)}
-                  className={`flex items-center gap-3 text-xs py-2 px-3 rounded-sm ${
-                    active ? 'bg-brand-soft text-accent font-semibold' : 'text-text-muted hover:bg-brand-soft/60 hover:text-heading'
-                  }`}
-                >
-                  <span>{item.icon}</span>
-                  <span className="truncate">{item.label}</span>
-                  {item.showAlumniBadge && (
-                    <PendingBadge count={alumniPendingCount} pulseTick={alumniPulseTick} />
-                  )}
-                  {item.showPendingBadge && (
-                    <PendingBadge count={pendingCount} pulseTick={pulseTick} />
-                  )}
-                </Link>
-              );
-            })}
+          <div className="md:hidden bg-surface-elevated border-b border-gold-border/25 p-4 space-y-1.5">
+            {renderNavEntries(true)}
             <div className="pt-2 border-t border-gold-border/15 space-y-2">
               <div className="flex items-center justify-between gap-2 px-1 py-1">
                 <span className="text-xs text-text-muted">ธีมหน้าจอ</span>
@@ -338,8 +461,154 @@ const AdminLayoutShell: React.FC = () => {
   );
 };
 
+const DisciplineLayoutShell: React.FC = () => {
+  const { user, logout } = useAdminAuth();
+  const location = useLocation();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  if (!user) return null;
+
+  if (!location.pathname.startsWith('/admin/discipline')) {
+    return <Navigate to="/admin/discipline" replace />;
+  }
+
+  const isDisciplineActive = location.pathname.startsWith('/admin/discipline');
+
+  return (
+    <div className="min-h-screen bg-bg-alt flex text-text font-sans">
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex flex-col w-64 bg-surface-elevated border-r border-gold-border/20 shrink-0 justify-between">
+        <div>
+          <div className="p-6 border-b border-gold-border/15 flex items-center gap-3">
+            <Emblem size={40} />
+            <div>
+              <h2 className="font-serif text-sm font-semibold text-heading leading-tight">
+                องค์การนักเรียน
+              </h2>
+              <span className="text-[10px] text-gold-text uppercase tracking-wider">ฝ่ายวินัยนักเรียน</span>
+            </div>
+          </div>
+
+          <div className="p-4 border-b border-gold-border/15 bg-surface flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-brand text-brand-contrast flex items-center justify-center font-bold text-xs uppercase">
+              {user.displayName?.[0] || user.email?.[0] || 'D'}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-heading truncate">
+                {user.displayName || user.email}
+              </p>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="text-[9px] px-2 py-0.5 rounded font-medium bg-warning-bg text-warning border border-warning/30">
+                  ฝ่ายวินัยนักเรียน
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <nav className="p-3 space-y-1">
+            <Link
+              to="/admin/discipline"
+              className={`flex items-center gap-3 px-3 py-2 text-xs rounded-sm transition-colors ${
+                isDisciplineActive
+                  ? 'bg-brand-soft text-accent font-semibold border-l-2 border-gold'
+                  : 'text-text-muted hover:bg-bg-alt hover:text-heading'
+              }`}
+            >
+              <span className={`shrink-0 ${isDisciplineActive ? 'text-accent' : 'text-text-muted'}`}>
+                <DisciplineIcon />
+              </span>
+              <span className="truncate">เข้าแถวสาย</span>
+            </Link>
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-gold-border/15 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 pb-1">
+            <span className="text-[11px] text-text-muted font-medium">ธีมหน้าจอ</span>
+            <ThemeSwitcher variant="dropdown" dropUp className="shrink-0" />
+          </div>
+          <Link
+            to="/"
+            className="block text-center text-xs py-1.5 border border-gold-border/25 text-text-muted hover:text-accent hover:bg-bg-alt rounded-sm transition-colors"
+          >
+            ← ดูหน้าเว็บจริง
+          </Link>
+          <button
+            type="button"
+            onClick={() => logout()}
+            className="w-full text-center text-xs py-1.5 bg-error-bg text-error hover:bg-error/15 rounded-sm transition-colors"
+          >
+            ออกจากระบบ
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="md:hidden bg-surface-elevated border-b border-gold-border/20 px-4 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Emblem size={28} />
+            <span className="font-serif text-sm font-semibold text-heading truncate">
+              ฝ่ายวินัยนักเรียน
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeSwitcher variant="dropdown" />
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(!mobileSidebarOpen)}
+              aria-expanded={mobileSidebarOpen}
+              aria-label="เปิดเมนูฝ่ายวินัยนักเรียน"
+              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 border border-gold-border/30 rounded-sm text-heading bg-surface hover:bg-bg-alt"
+            >
+              {mobileSidebarOpen ? <X size={15} /> : <List size={15} />}
+              <span>เมนู</span>
+            </button>
+          </div>
+        </header>
+
+        {mobileSidebarOpen && (
+          <div className="md:hidden bg-surface-elevated border-b border-gold-border/25 p-4 space-y-2">
+            <Link
+              to="/admin/discipline"
+              onClick={() => setMobileSidebarOpen(false)}
+              className={`flex items-center gap-3 px-3 py-2 text-xs rounded-sm transition-colors ${
+                isDisciplineActive
+                  ? 'bg-brand-soft text-accent font-semibold border-l-2 border-gold'
+                  : 'text-text-muted hover:bg-brand-soft/60 hover:text-heading'
+              }`}
+            >
+              <DisciplineIcon />
+              <span>เข้าแถวสาย</span>
+            </Link>
+            <div className="pt-2 border-t border-gold-border/15 flex gap-2">
+              <Link
+                to="/"
+                className="text-xs py-1.5 px-3 border border-gold-border/25 text-text rounded text-center flex-1 hover:bg-bg-alt"
+              >
+                ไปหน้าเว็บ
+              </Link>
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="text-xs py-1.5 px-3 bg-error-bg text-error rounded text-center hover:bg-error/15"
+              >
+                ออกจากระบบ
+              </button>
+            </div>
+          </div>
+        )}
+
+        <main className="p-4 sm:p-6 md:p-10 flex-1 overflow-y-auto">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+};
+
 export const AdminLayout: React.FC = () => {
-  const { user, isAuthorized, loading } = useAdminAuth();
+  const { user, role, isAuthorized, loading } = useAdminAuth();
 
   if (loading) {
     return (
@@ -352,6 +621,10 @@ export const AdminLayout: React.FC = () => {
 
   if (!user || !isAuthorized) {
     return <AdminLogin />;
+  }
+
+  if (role === 'discipline') {
+    return <DisciplineLayoutShell />;
   }
 
   return (

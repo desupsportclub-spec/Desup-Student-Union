@@ -33,7 +33,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrapAdmin() || (hasAdminDoc() && adminData().active == true);
+      return isBootstrapAdmin() || (hasAdminDoc() && adminData().active == true && adminData().role in ['super_admin', 'admin', 'editor']);
     }
 
     function isAdminOrSuperAdmin() {
@@ -48,22 +48,46 @@ service cloud.firestore {
       return isBootstrapAdmin() || (hasAdminDoc() && adminData().active == true && adminData().role == 'super_admin');
     }
 
+    function isDiscipline() {
+      return hasAdminDoc() && adminData().active == true && adminData().role == 'discipline';
+    }
+
+    function isDisciplineOrSuperAdmin() {
+      return isSuperAdmin() || isDiscipline();
+    }
+
     // Admins collection
     match /admins/{email} {
-      allow read: if isAdmin();
-      // Allow bootstrap admin to initialize their own doc
+      // Allow any verified user to read their own role document (needed for discipline login),
+      // while listing all admins remains restricted to admin/editor staff.
+      allow get: if isAdmin() || (isVerified() && email == currentUserEmail());
+      allow list: if isAdmin();
+      // Only super_admin may grant, modify, or revoke the 'discipline' role.
       allow create: if (isBootstrapAdmin() && email == currentUserEmail()) ||
-                       (isSuperAdmin() && request.resource.data.role in ['super_admin', 'admin', 'editor']) ||
-                       (isAdmin() && request.resource.data.role == 'editor');
-      allow update: if (isSuperAdmin() && email != currentUserEmail()) ||
-                       (isAdmin() && resource.data.role == 'editor' && request.resource.data.role == 'editor' && email != currentUserEmail());
+                       (isSuperAdmin() && request.resource.data.role in ['super_admin', 'admin', 'editor', 'discipline']) ||
+                       (isAdminOrSuperAdmin() && request.resource.data.role == 'editor');
+      allow update: if (isSuperAdmin() && email != currentUserEmail() && request.resource.data.role in ['super_admin', 'admin', 'editor', 'discipline']) ||
+                       (isAdminOrSuperAdmin() && resource.data.role == 'editor' && request.resource.data.role == 'editor' && email != currentUserEmail());
       allow delete: if isSuperAdmin() && email != currentUserEmail();
+    }
+
+    function isValidDisciplineAuditCreate() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['module', 'action', 'byEmail', 'at'])
+        && data.keys().hasOnly(['module', 'action', 'targetEmail', 'targetId', 'summary', 'byEmail', 'at'])
+        && data.module == 'discipline'
+        && data.action in ['create', 'edit', 'delete', 'merge', 'purge_year', 'purge_sample', 'update_settings']
+        && data.byEmail is string && data.byEmail.size() >= 3 && data.byEmail.size() <= 200
+        && data.at is string && data.at.size() >= 1 && data.at.size() <= 40
+        && (!('targetEmail' in data) || (data.targetEmail is string && data.targetEmail.size() <= 200))
+        && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128))
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 500));
     }
 
     // Audit logs
     match /auditLogs/{id} {
       allow read: if isSuperAdmin();
-      allow create: if isAdmin();
+      allow create: if isAdmin() || (isDisciplineOrSuperAdmin() && isValidDisciplineAuditCreate());
       allow update, delete: if false;
     }
 
@@ -118,11 +142,18 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Discipline Settings (Restricted: readable only by discipline & super_admin, writable only by super_admin)
+    match /settings/discipline {
+      allow read: if isDisciplineOrSuperAdmin();
+      allow create, update: if isSuperAdmin() && isValidDisciplineSettingsWrite();
+      allow delete: if isSuperAdmin();
+    }
+
     // Settings (Site config, ticker, contact info, visit counter, complaint stats summary)
     match /settings/{docId} {
-      allow read: if true;
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin() || (
+      allow read: if docId != 'discipline';
+      allow create, delete: if docId != 'discipline' && isAdmin();
+      allow update: if docId != 'discipline' && (isAdmin() || (
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalVisits']) &&
         request.resource.data.totalVisits is int &&
         request.resource.data.totalVisits == resource.data.totalVisits + 1
@@ -148,7 +179,7 @@ service cloud.firestore {
                 request.resource.data.complaintStats.resolved == resource.data.complaintStats.resolved
               )
         )
-      );
+      ));
     }
 
     // Complaints
@@ -589,6 +620,110 @@ service cloud.firestore {
           );
         allow delete: if isValidDocId(personId) && isValidDocId(mediaId) && isAdmin();
       }
+    }
+
+    // =========================================================================
+    // Student Discipline Module (Late Morning-Assembly Tracking)
+    // Restricted strictly to 'discipline' and 'super_admin' roles.
+    // 'admin', 'editor', and unauthenticated users have ZERO access.
+    // =========================================================================
+
+    function disciplineMaxRoom() {
+      return exists(/databases/$(database)/documents/settings/discipline)
+        && get(/databases/$(database)/documents/settings/discipline).data.maxRoom is int
+        && get(/databases/$(database)/documents/settings/discipline).data.maxRoom >= 1
+        && get(/databases/$(database)/documents/settings/discipline).data.maxRoom <= 50
+        ? get(/databases/$(database)/documents/settings/discipline).data.maxRoom
+        : 50;
+    }
+
+    function isValidLatePrefix(val) {
+      return val is string && val in ['เด็กชาย', 'เด็กหญิง', 'นาย', 'นางสาว'];
+    }
+
+    function isValidDisciplineRuleItem(rule) {
+      return rule is map
+        && rule.keys().hasAll(['fromNo', 'measureText', 'points', 'guardianMustAttend'])
+        && rule.keys().hasOnly(['fromNo', 'measureText', 'points', 'guardianMustAttend'])
+        && rule.fromNo is int && rule.fromNo >= 1 && rule.fromNo <= 100
+        && rule.measureText is string && rule.measureText.size() >= 1 && rule.measureText.size() <= 300
+        && rule.points is int && rule.points >= 0 && rule.points <= 100
+        && rule.guardianMustAttend is bool;
+    }
+
+    function isValidDisciplineSettingsWrite() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['cutoffTime', 'academicYearStart', 'levels', 'maxRoom', 'rules', 'reportTitle'])
+        && data.keys().hasOnly(['cutoffTime', 'academicYearStart', 'levels', 'maxRoom', 'rules', 'reportTitle', 'updatedAt', 'updatedBy'])
+        && data.cutoffTime is string && data.cutoffTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.academicYearStart is map
+        && data.academicYearStart.keys().hasAll(['month', 'day'])
+        && data.academicYearStart.keys().hasOnly(['month', 'day'])
+        && data.academicYearStart.month is int && data.academicYearStart.month >= 1 && data.academicYearStart.month <= 12
+        && data.academicYearStart.day is int && data.academicYearStart.day >= 1 && data.academicYearStart.day <= 31
+        && data.levels is list && data.levels.size() >= 1 && data.levels.size() <= 6
+        && data.levels[0] is int && data.levels[0] >= 1 && data.levels[0] <= 6
+        && data.maxRoom is int && data.maxRoom >= 1 && data.maxRoom <= 50
+        && data.rules is list && data.rules.size() >= 1 && data.rules.size() <= 20
+        && isValidDisciplineRuleItem(data.rules[0])
+        && data.reportTitle is string && data.reportTitle.size() >= 1 && data.reportTitle.size() <= 100
+        && (!('updatedAt' in data) || isValidTimestampOrIso(data.updatedAt))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 100));
+    }
+
+    function isValidLateStudentWrite() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['prefix', 'firstName', 'lastName', 'nameKey', 'lastLevel', 'lastRoom', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['prefix', 'firstName', 'lastName', 'nameKey', 'lastLevel', 'lastRoom', 'createdAt', 'updatedAt', 'isSample'])
+        && isValidLatePrefix(data.prefix)
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 100
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 100
+        && data.nameKey is string && data.nameKey.size() >= 1 && data.nameKey.size() <= 205
+        && data.lastLevel is int && data.lastLevel >= 1 && data.lastLevel <= 6
+        && data.lastRoom is int && data.lastRoom >= 1 && data.lastRoom <= disciplineMaxRoom()
+        && isValidTimestampOrIso(data.createdAt)
+        && isValidTimestampOrIso(data.updatedAt)
+        && (!('isSample' in data) || data.isSample is bool);
+    }
+
+    function isValidLateStudentSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasAll(['prefix', 'firstName', 'lastName', 'level', 'room'])
+        && snap.keys().hasOnly(['prefix', 'firstName', 'lastName', 'level', 'room'])
+        && isValidLatePrefix(snap.prefix)
+        && snap.firstName is string && snap.firstName.size() >= 1 && snap.firstName.size() <= 100
+        && snap.lastName is string && snap.lastName.size() >= 1 && snap.lastName.size() <= 100
+        && snap.level is int && snap.level >= 1 && snap.level <= 6
+        && snap.room is int && snap.room >= 1 && snap.room <= disciplineMaxRoom();
+    }
+
+    function isValidLateRecordWrite() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['studentId', 'studentSnapshot', 'date', 'monthKey', 'academicYearTH', 'seq', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studentId', 'studentSnapshot', 'date', 'monthKey', 'academicYearTH', 'seq', 'note', 'createdBy', 'createdAt', 'updatedAt', 'isSample'])
+        && isValidDocId(data.studentId)
+        && isValidLateStudentSnapshot(data.studentSnapshot)
+        && data.date is string && data.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && data.monthKey is string && data.monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && data.academicYearTH is int && data.academicYearTH >= 2500 && data.academicYearTH <= 2700
+        && data.seq is int && data.seq >= 1 && data.seq <= 1000
+        && (!('note' in data) || (data.note is string && data.note.size() <= 100))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100
+        && isValidTimestampOrIso(data.createdAt)
+        && isValidTimestampOrIso(data.updatedAt)
+        && (!('isSample' in data) || data.isSample is bool);
+    }
+
+    match /lateStudents/{studentId} {
+      allow read: if isDisciplineOrSuperAdmin();
+      allow create, update: if isValidDocId(studentId) && isDisciplineOrSuperAdmin() && isValidLateStudentWrite();
+      allow delete: if isValidDocId(studentId) && isDisciplineOrSuperAdmin();
+    }
+
+    match /lateRecords/{recordId} {
+      allow read: if isDisciplineOrSuperAdmin();
+      allow create, update: if isValidDocId(recordId) && isDisciplineOrSuperAdmin() && isValidLateRecordWrite();
+      allow delete: if isValidDocId(recordId) && isDisciplineOrSuperAdmin();
     }
   }
 }

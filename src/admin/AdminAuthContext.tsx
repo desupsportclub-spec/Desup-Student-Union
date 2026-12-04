@@ -21,6 +21,8 @@ interface AdminAuthContextType {
   isSuperAdmin: boolean;
   isAdmin: boolean;
   isEditor: boolean;
+  isDiscipline: boolean;
+  canAccessDiscipline: boolean;
 }
 
 const AdminAuthContext = createContext<AdminAuthContextType | undefined>(undefined);
@@ -99,6 +101,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const isSuperAdmin = role === 'super_admin';
   const isAdmin = role === 'super_admin' || role === 'admin';
   const isEditor = role === 'super_admin' || role === 'admin' || role === 'editor';
+  const isDiscipline = role === 'discipline';
+  const canAccessDiscipline = role === 'super_admin' || role === 'discipline';
 
   return (
     <AdminAuthContext.Provider
@@ -112,7 +116,9 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isAuthorized,
         isSuperAdmin,
         isAdmin,
-        isEditor
+        isEditor,
+        isDiscipline,
+        canAccessDiscipline,
       }}
     >
       {children}

@@ -142,4 +142,12 @@ export const SongsIcon: React.FC<IconProps> = ({ className = "w-4 h-4", size = 1
   </svg>
 );
 
-
+// 15. ฝ่ายวินัยนักเรียน / บันทึกเข้าแถวสาย (Student Discipline & Late Attendance)
+export const DisciplineIcon: React.FC<IconProps> = ({ className = "w-4 h-4", size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+    <circle cx="12" cy="13" r="7.5" stroke="currentColor" strokeWidth="1.6" />
+    <path d="M9.5 3.5H14.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="text-gold" />
+    <path d="M12 3.5V5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M12 9.5V13L14.8 14.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="text-gold" />
+  </svg>
+);

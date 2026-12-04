@@ -225,10 +225,10 @@
     },
     "Admin": {
       "title": "Admin",
-      "description": "Authorized administrators and editors for the student council website",
+      "description": "Authorized administrators, editors, and student discipline staff for the student council website",
       "type": "object",
       "properties": {
-        "role": { "type": "string", "enum": ["super_admin", "admin", "editor"] },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "editor", "discipline"] },
         "displayName": { "type": "string", "maxLength": 200 },
         "active": { "type": "boolean" },
         "addedBy": { "type": "string", "maxLength": 200 },
@@ -238,17 +238,20 @@
     },
     "AuditLog": {
       "title": "AuditLog",
-      "description": "Log of admin permission grants, role changes, and revocations",
+      "description": "Log of admin permission grants, role changes, revocations, and discipline module mutations",
       "type": "object",
       "properties": {
-        "action": { "type": "string", "enum": ["grant", "change_role", "revoke"] },
+        "module": { "type": "string", "enum": ["admin", "discipline"] },
+        "action": { "type": "string", "enum": ["grant", "change_role", "revoke", "create", "edit", "delete", "merge", "purge_year", "purge_sample", "update_settings"] },
         "targetEmail": { "type": "string", "maxLength": 200 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
         "fromRole": { "type": "string", "maxLength": 50 },
         "toRole": { "type": "string", "maxLength": 50 },
         "byEmail": { "type": "string", "maxLength": 200 },
         "at": { "type": "string" }
       },
-      "required": ["action", "targetEmail", "byEmail", "at"]
+      "required": ["action", "byEmail", "at"]
     },
     "Message": {
       "title": "Message",
@@ -360,6 +363,58 @@
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["title", "category", "featured", "order", "published", "createdAt", "updatedAt"]
+    },
+    "LateStudent": {
+      "title": "LateStudent",
+      "description": "Student registry for late morning-assembly tracking and autocomplete (restricted to discipline and super_admin)",
+      "type": "object",
+      "properties": {
+        "prefix": { "type": "string", "enum": ["เด็กชาย", "เด็กหญิง", "นาย", "นางสาว"] },
+        "firstName": { "type": "string", "maxLength": 100 },
+        "lastName": { "type": "string", "maxLength": 100 },
+        "nameKey": { "type": "string", "maxLength": 205 },
+        "lastLevel": { "type": "number" },
+        "lastRoom": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "isSample": { "type": "boolean" }
+      },
+      "required": ["prefix", "firstName", "lastName", "nameKey", "lastLevel", "lastRoom", "createdAt", "updatedAt"]
+    },
+    "LateRecord": {
+      "title": "LateRecord",
+      "description": "Individual student late-arrival record with academic year sequential count (restricted to discipline and super_admin)",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentSnapshot": { "type": "object" },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "monthKey": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "academicYearTH": { "type": "number" },
+        "seq": { "type": "number" },
+        "note": { "type": "string", "maxLength": 100 },
+        "createdBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "isSample": { "type": "boolean" }
+      },
+      "required": ["studentId", "studentSnapshot", "date", "monthKey", "academicYearTH", "seq", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DisciplineSettings": {
+      "title": "DisciplineSettings",
+      "description": "Configuration for late-assembly cutoff time, academic year start date, grade levels, room cap, and disciplinary measures (readable by discipline/super_admin, writable by super_admin only)",
+      "type": "object",
+      "properties": {
+        "cutoffTime": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "academicYearStart": { "type": "object" },
+        "levels": { "type": "array" },
+        "maxRoom": { "type": "number" },
+        "rules": { "type": "array" },
+        "reportTitle": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "updatedBy": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["cutoffTime", "academicYearStart", "levels", "maxRoom", "rules", "reportTitle"]
     }
   },
   "firestore": {
@@ -385,6 +440,9 @@
     "/alumni/{id}": { "schema": "Alumni", "description": "Public approved alumni profiles gated by PDPA consent" },
     "/alumni_private/{alumniId}": { "schema": "AlumniPrivateSubmission", "description": "Private identity verification records for alumni submissions, admin-only readable" },
     "/alumni_requests/{id}": { "schema": "AlumniRequest", "description": "Edit, removal, consent withdrawal, and missing record requests" },
-    "/songs/{id}": { "schema": "Song", "description": "School songs directory with YouTube embed metadata and bilingual lyrics" }
+    "/songs/{id}": { "schema": "Song", "description": "School songs directory with YouTube embed metadata and bilingual lyrics" },
+    "/settings/discipline": { "schema": "DisciplineSettings", "description": "Student discipline module configuration (restricted to discipline and super_admin)" },
+    "/lateStudents/{studentId}": { "schema": "LateStudent", "description": "Student registry for late morning-assembly tracking (restricted to discipline and super_admin)" },
+    "/lateRecords/{recordId}": { "schema": "LateRecord", "description": "Student late morning-assembly records (restricted to discipline and super_admin)" }
   }
 }

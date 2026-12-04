@@ -253,7 +253,7 @@ export interface ComplaintPrivateAttachment {
   images: ImageAsset[];
 }
 
-export type AdminRole = 'super_admin' | 'admin' | 'editor';
+export type AdminRole = 'super_admin' | 'admin' | 'editor' | 'discipline';
 
 export interface AdminUser {
   email: string;
@@ -264,10 +264,25 @@ export interface AdminUser {
   addedAt: string;
 }
 
+export type AuditLogAction =
+  | 'grant'
+  | 'change_role'
+  | 'revoke'
+  | 'create'
+  | 'edit'
+  | 'delete'
+  | 'merge'
+  | 'purge_year'
+  | 'purge_sample'
+  | 'update_settings';
+
 export interface AuditLogItem {
   id?: string;
-  action: 'grant' | 'change_role' | 'revoke';
-  targetEmail: string;
+  module?: 'admin' | 'discipline';
+  action: AuditLogAction;
+  targetEmail?: string;
+  targetId?: string;
+  summary?: string;
   fromRole?: string;
   toRole?: string;
   byEmail: string;
@@ -435,4 +450,74 @@ export interface SongItem {
   updatedAt: string;
 }
 
+export type LateStudentPrefix = 'เด็กชาย' | 'เด็กหญิง' | 'นาย' | 'นางสาว';
 
+export interface LateStudent {
+  id?: string;
+  prefix: LateStudentPrefix;
+  firstName: string;
+  lastName: string;
+  nameKey: string;
+  lastLevel: number;
+  lastRoom: number;
+  createdAt: string;
+  updatedAt: string;
+  isSample?: boolean;
+}
+
+export interface LateStudentSnapshot {
+  prefix: LateStudentPrefix;
+  firstName: string;
+  lastName: string;
+  level: number;
+  room: number;
+}
+
+export interface LateRecord {
+  id?: string;
+  studentId: string;
+  studentSnapshot: LateStudentSnapshot;
+  /** Gregorian ISO date YYYY-MM-DD */
+  date: string;
+  /** Buddhist Era month key YYYY-MM (e.g. "2569-11") */
+  monthKey: string;
+  /** Buddhist Era academic year (e.g. 2569) */
+  academicYearTH: number;
+  /** 1-based sequential offense count within the academic year */
+  seq: number;
+  note?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  isSample?: boolean;
+}
+
+export interface DisciplineRule {
+  /** Starting offense number (inclusive), e.g. 1, 2, 3, 4 */
+  fromNo: number;
+  measureText: string;
+  /** Behavior score deduction points (0 = none). ตรวจตัวเลขคะแนนกับระเบียบฉบับจริงก่อนใช้งาน */
+  points: number;
+  guardianMustAttend: boolean;
+}
+
+export interface DisciplineAcademicYearStart {
+  /** 1-12 */
+  month: number;
+  /** 1-31 */
+  day: number;
+}
+
+export interface DisciplineSettings {
+  /** Cutoff time in HH:mm (24h), e.g. "07:50" */
+  cutoffTime: string;
+  academicYearStart: DisciplineAcademicYearStart;
+  /** Supported secondary grade levels, e.g. [1, 2, 3, 4, 5, 6] */
+  levels: number[];
+  maxRoom: number;
+  /** ตรวจตัวเลขคะแนนกับระเบียบฉบับจริงก่อนใช้งาน */
+  rules: DisciplineRule[];
+  reportTitle: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}

@@ -695,4 +695,225 @@ h1, h2, h3, h4, h5, h6, .font-serif {
   }
 }
 
+/* =====================================================================
+ * รายงานพิมพ์ฝ่ายวินัยนักเรียน (A4 · TH Sarabun PSK 18pt / 16pt)
+ * ===================================================================== */
+@font-face {
+  font-family: 'TH Sarabun PSK';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: local('TH Sarabun PSK'),
+       local('THSarabunPSK'),
+       url('/fonts/THSarabunPSK.ttf') format('truetype'),
+       local('TH Sarabun New');
+}
+
+@font-face {
+  font-family: 'TH Sarabun PSK';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: local('TH Sarabun PSK Bold'),
+       local('THSarabunPSK-Bold'),
+       url('/fonts/THSarabunPSK-Bold.ttf') format('truetype'),
+       local('TH Sarabun New Bold');
+}
+
+.discipline-report-sheet {
+  font-family: 'TH Sarabun PSK', 'THSarabunPSK', 'TH Sarabun New', 'Sarabun', sans-serif;
+  background-color: #ffffff;
+  color: #000000;
+  width: 210mm;
+  min-height: 297mm;
+  padding: 13mm 13mm 15mm 13mm;
+  box-sizing: border-box;
+  margin-left: auto;
+  margin-right: auto;
+  line-height: 1.24;
+  font-size: 16pt;
+  -webkit-font-smoothing: antialiased;
+}
+
+.discipline-report-heading {
+  font-size: 18pt;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #000000;
+  text-align: center;
+  margin: 0;
+}
+
+.discipline-report-subheading {
+  font-size: 18pt;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #000000;
+  text-align: center;
+  margin: 1pt 0 10pt 0;
+}
+
+.discipline-report-subheading--compact {
+  font-size: 16pt;
+  margin-bottom: 2pt;
+}
+
+.discipline-report-meta {
+  font-size: 14pt;
+  line-height: 1.25;
+  color: #111111;
+  text-align: center;
+  margin: 1pt 0 9pt 0;
+}
+
+.discipline-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 16pt;
+  line-height: 1.22;
+  color: #000000;
+}
+
+.discipline-report-table thead {
+  display: table-header-group;
+}
+
+.discipline-report-table tfoot {
+  display: table-footer-group;
+}
+
+.discipline-report-table tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.discipline-report-table th,
+.discipline-report-table td {
+  border: 0.75pt solid #000000;
+  padding: 2pt 6pt;
+  vertical-align: middle;
+  color: #000000;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.discipline-report-table th {
+  font-weight: 700;
+  text-align: center;
+  vertical-align: middle;
+  background-color: #ffffff;
+}
+
+.discipline-report-table--detailed th {
+  background-color: #f3f3f3;
+}
+
+/* คอลัมน์วันที่แบบดูเหมือนผสานเซลล์โดยไม่ใช้ rowspan (ใช้ในโหมดละเอียด) */
+.discipline-report-table td.date-cell-continue {
+  border-top-color: transparent;
+}
+
+.discipline-report-table td.date-cell-has-next {
+  border-bottom-color: transparent;
+}
+
+.discipline-report-footer {
+  margin-top: 10pt;
+  font-size: 16pt;
+  line-height: 1.3;
+  color: #000000;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.discipline-report-signatures {
+  margin-top: 22pt;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24pt;
+  font-size: 16pt;
+  line-height: 1.35;
+  text-align: center;
+  color: #000000;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 14mm 15mm 14mm;
+  }
+
+  html.discipline-printing,
+  html.discipline-printing[data-theme="dark"],
+  html.discipline-printing body {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    color-scheme: light !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    min-height: auto !important;
+  }
+
+  html.discipline-printing .discipline-print-hide {
+    display: none !important;
+  }
+
+  .discipline-report-print-wrapper {
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
+
+  .discipline-report-sheet {
+    width: 100% !important;
+    min-height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+  }
+
+  .discipline-report-sheet * {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    box-shadow: none !important;
+  }
+
+  .discipline-report-table th {
+    background-color: #ffffff !important;
+  }
+
+  .discipline-report-table--detailed th {
+    background-color: #f0f0f0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .discipline-report-table th,
+  .discipline-report-table td {
+    border-color: #000000 !important;
+  }
+
+  .discipline-report-table td.date-cell-continue {
+    border-top-color: transparent !important;
+  }
+
+  .discipline-report-table td.date-cell-has-next {
+    border-bottom-color: transparent !important;
+  }
+}
+
+
 

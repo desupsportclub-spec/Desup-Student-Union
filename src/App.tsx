@@ -53,6 +53,8 @@ const AdminAlumniInbox = lazyWithRetry(() => import('./admin/AdminAlumniInbox').
 const AdminComplaints = lazyWithRetry(() => import('./admin/AdminComplaints').then(m => ({ default: m.AdminComplaints })));
 const AdminUsers = lazyWithRetry(() => import('./admin/AdminUsers').then(m => ({ default: m.AdminUsers })));
 const AdminSettings = lazyWithRetry(() => import('./admin/AdminSettings').then(m => ({ default: m.AdminSettings })));
+const AdminDiscipline = lazyWithRetry(() => import('./admin/AdminDiscipline').then(m => ({ default: m.AdminDiscipline })));
+const AdminDisciplinePrint = lazyWithRetry(() => import('./admin/AdminDisciplinePrint').then(m => ({ default: m.AdminDisciplinePrint })));
 
 // ตัวแสดงสถานะระหว่างโหลดหน้าแบบ Lazy Load
 const PageFallback: React.FC = () => {
@@ -266,6 +268,17 @@ const router = createBrowserRouter([
     children: publicChildrenRoutes,
   },
 
+  // Standalone printable report view for Student Discipline (no Admin sidebar/header)
+  {
+    path: '/admin/discipline/report/print',
+    element: (
+      <Suspense fallback={<PageFallback />}>
+        <AdminDisciplinePrint />
+      </Suspense>
+    ),
+    errorElement: <RouteErrorFallback />,
+  },
+
   // Admin Portal with AdminLayout
   {
     path: '/admin',
@@ -361,6 +374,22 @@ const router = createBrowserRouter([
         element: (
           <Suspense fallback={<PageFallback />}>
             <AdminComplaints />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'discipline',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AdminDiscipline initialTab="today" />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'discipline/report',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <AdminDiscipline initialTab="report" />
           </Suspense>
         ),
       },
