@@ -92,9 +92,9 @@ export const DisciplineReportSheet: React.FC<DisciplineReportSheetProps> = ({
       {mode === 'standard' ? (
         <table className="discipline-report-table">
           <colgroup>
-            <col style={{ width: '16%' }} />
-            <col style={{ width: '51%' }} />
-            <col style={{ width: '33%' }} />
+            <col style={{ width: '18%' }} />
+            <col style={{ width: '48%' }} />
+            <col style={{ width: '34%' }} />
           </colgroup>
           <thead>
             <tr>

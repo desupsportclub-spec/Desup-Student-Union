@@ -218,7 +218,7 @@ export async function downloadDisciplineReportPdf(
       table: {
         headerRows: 1,
         dontBreakRows: true,
-        widths: ['16%', '51%', '33%'],
+        widths: ['18%', '48%', '34%'],
         body: bodyRows,
       },
       layout: {
@@ -376,7 +376,9 @@ export async function downloadDisciplineReportPdf(
   const docDefinition = {
     pageSize: 'A4',
     pageOrientation: 'portrait',
-    pageMargins: [34, 32, 34, 34],
+    // ขอบกระดาษมาตรฐานราชการไทย: บน 2.5 ซม., ซ้าย 3 ซม., ล่าง 2 ซม., ขวา 2 ซม.
+    // pdfmake order = [left, top, right, bottom] (1 cm = 28.3465 pt)
+    pageMargins: [85.04, 70.87, 56.69, 56.69],
     defaultStyle: {
       font: 'THSarabunPSK',
       fontSize: 16,

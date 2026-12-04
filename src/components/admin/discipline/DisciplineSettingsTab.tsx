@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowCounterClockwise,
   Database,
-  DownloadSimple,
+  FileDoc,
   FloppyDisk,
   Plus,
   Trash,
@@ -22,13 +22,14 @@ import {
 } from '../../../lib/disciplineUtils';
 import {
   countSampleDisciplineData,
-  exportLateRecordsToCSV,
   loadLateRecordsByAcademicYear,
   purgeAcademicYearRecords,
   purgeSampleDisciplineData,
   saveDisciplineSettings,
   seedSampleDisciplineData,
 } from '../../../lib/disciplineService';
+import { DisciplineReportMode } from '../../../lib/disciplinePdf';
+import { downloadAcademicYearWord } from '../../../lib/disciplineWord';
 
 interface DisciplineSettingsTabProps {
   settings: DisciplineSettings;
@@ -64,8 +65,9 @@ export const DisciplineSettingsTab: React.FC<DisciplineSettingsTabProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  // CSV Export
+  // Word (.docx) Export
   const [exportYear, setExportYear] = useState<number>(currentAcademicYear);
+  const [exportMode, setExportMode] = useState<DisciplineReportMode>('standard');
   const [exporting, setExporting] = useState(false);
 
   // Sample data status & actions
@@ -233,26 +235,27 @@ export const DisciplineSettingsTab: React.FC<DisciplineSettingsTabProps> = ({
     }
   };
 
-  const handleExportCSV = async () => {
+  const handleExportWord = async () => {
     setExporting(true);
     setErrorMsg(null);
+    setInfoMsg(null);
     try {
       const recs = await loadLateRecordsByAcademicYear(exportYear);
       if (recs.length === 0) {
         setInfoMsg(`ไม่มีข้อมูลการเข้าแถวสายในปีการศึกษา ${exportYear} สำหรับส่งออก`);
         return;
       }
-      // Sort chronologically for CSV export
-      const sorted = [...recs].sort((a, b) => {
-        const d = a.date.localeCompare(b.date);
-        if (d !== 0) return d;
-        return (a.createdAt || '').localeCompare(b.createdAt || '');
+      await downloadAcademicYearWord({
+        settings,
+        academicYearTH: exportYear,
+        records: recs,
+        mode: exportMode,
+        showSignatureBlock: false,
       });
-      exportLateRecordsToCSV(sorted, settings, `late-records-ay-${exportYear}.csv`);
-      setInfoMsg(`ส่งออกไฟล์ CSV ปีการศึกษา ${exportYear} จำนวน ${sorted.length} รายการเรียบร้อยแล้ว`);
+      setInfoMsg(`ส่งออกไฟล์ Word (.docx) ปีการศึกษา ${exportYear} จำนวน ${recs.length} รายการเรียบร้อยแล้ว`);
     } catch (err) {
-      console.error('CSV export failed:', err);
-      setErrorMsg('ส่งออก CSV ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+      console.error('Word export failed:', err);
+      setErrorMsg('ส่งออกไฟล์ Word (.docx) ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     } finally {
       setExporting(false);
     }
@@ -570,16 +573,16 @@ export const DisciplineSettingsTab: React.FC<DisciplineSettingsTabProps> = ({
         </div>
       </form>
 
-      {/* 2. CSV Export + Sample Data Grid */}
+      {/* 2. Word (.docx) Export + Sample Data Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
-        {/* CSV Export */}
+        {/* Word Export */}
         <section className="bg-surface-elevated border border-gold-border/25 rounded-sm shadow-editorial-sm p-5 space-y-3.5">
           <div>
             <h3 className="font-serif text-base font-semibold text-heading">
-              ส่งออกข้อมูลเป็นไฟล์ CSV (Excel)
+              ส่งออกข้อมูลเป็นไฟล์ Word (.docx)
             </h3>
             <p className="text-[11px] text-text-muted mt-0.5">
-              รองรับภาษาไทยสมบูรณ์ (UTF-8 BOM) พร้อมป้องกัน formula injection เหมาะสำหรับสำรองข้อมูลหรือวิเคราะห์เพิ่มเติม
+              รวมทุกเดือนที่มีการบันทึกในปีการศึกษา แยกหน้าอัตโนมัติ ฟอนต์ TH Sarabun PSK (18pt/16pt) ขอบกระดาษ บน 2.5 ซ้าย 3 ล่าง 2 ขวา 2 ซม. เปิดแก้ไขต่อใน Word ได้ทันที
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -595,14 +598,23 @@ export const DisciplineSettingsTab: React.FC<DisciplineSettingsTabProps> = ({
                 </option>
               ))}
             </select>
+            <select
+              aria-label="เลือกรูปแบบเอกสาร Word"
+              value={exportMode}
+              onChange={(e) => setExportMode(e.target.value as DisciplineReportMode)}
+              className="border border-gold-border/30 bg-surface text-text px-3 py-2 rounded-sm focus:outline-none focus:border-gold"
+            >
+              <option value="standard">ตามตัวอย่าง (3 ช่อง)</option>
+              <option value="detailed">แบบละเอียด (6 ช่อง)</option>
+            </select>
             <button
               type="button"
               disabled={exporting}
-              onClick={handleExportCSV}
+              onClick={handleExportWord}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand text-brand-contrast font-medium rounded-sm hover:bg-brand-hover transition-colors cursor-pointer disabled:opacity-60"
             >
-              <DownloadSimple size={15} weight="bold" />
-              <span>{exporting ? 'กำลังส่งออก...' : 'ดาวน์โหลด CSV'}</span>
+              <FileDoc size={16} weight="bold" />
+              <span>{exporting ? 'กำลังสร้างไฟล์ Word...' : 'ดาวน์โหลด Word (.docx)'}</span>
             </button>
           </div>
         </section>
@@ -666,7 +678,7 @@ export const DisciplineSettingsTab: React.FC<DisciplineSettingsTabProps> = ({
               ลบข้อมูลรายการเข้าแถวสายทั้งปีการศึกษา (Danger Zone)
             </h3>
             <p className="text-[11px] text-text-muted mt-0.5 leading-relaxed">
-              การดำเนินการนี้จะลบรายการบันทึกสายทั้งหมดในปีการศึกษาที่เลือกอย่างถาวร (ไม่สามารถกู้คืนได้ — แนะนำให้ส่งออก CSV สำรองก่อน)
+              การดำเนินการนี้จะลบรายการบันทึกสายทั้งหมดในปีการศึกษาที่เลือกอย่างถาวร (ไม่สามารถกู้คืนได้ — แนะนำให้ส่งออกไฟล์ Word สำรองก่อน)
               รายชื่อนักเรียนในทะเบียนกลางจะยังคงอยู่สำหรับปีการศึกษาอื่น
             </p>
           </div>

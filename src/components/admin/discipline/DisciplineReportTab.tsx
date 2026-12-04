@@ -5,7 +5,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowSquareOut, FilePdf, Info, Printer } from '@phosphor-icons/react';
+import { ArrowSquareOut, FileDoc, FilePdf, Info, Printer } from '@phosphor-icons/react';
 import { DisciplineSettings, LateRecord } from '../../../types';
 import {
   getAcademicYearMonths,
@@ -17,6 +17,7 @@ import {
   DisciplineReportMode,
   downloadDisciplineReportPdf,
 } from '../../../lib/disciplinePdf';
+import { downloadDisciplineReportWord } from '../../../lib/disciplineWord';
 import { DisciplineReportSheet } from './DisciplineReportSheet';
 
 interface DisciplineReportTabProps {
@@ -40,6 +41,7 @@ export const DisciplineReportTab: React.FC<DisciplineReportTabProps> = ({
   const [records, setRecords] = useState<LateRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingWord, setDownloadingWord] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const monthsInYear = useMemo(
@@ -92,6 +94,28 @@ export const DisciplineReportTab: React.FC<DisciplineReportTabProps> = ({
       setErrorMsg('สร้างไฟล์ PDF ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง หรือใช้ปุ่มเปิดหน้าพิมพ์แทน');
     } finally {
       setDownloadingPdf(false);
+    }
+  };
+
+  const handleDownloadWord = async () => {
+    if (!activeMonthInfo) return;
+    setDownloadingWord(true);
+    setErrorMsg(null);
+    try {
+      await downloadDisciplineReportWord({
+        settings,
+        academicYearTH: selectedAY,
+        month: activeMonthInfo.month,
+        yearTH: activeMonthInfo.yearTH,
+        records,
+        mode,
+        showSignatureBlock,
+      });
+    } catch (err) {
+      console.error('Failed to generate Word file:', err);
+      setErrorMsg('สร้างไฟล์ Word (.docx) ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setDownloadingWord(false);
     }
   };
 
@@ -172,23 +196,33 @@ export const DisciplineReportTab: React.FC<DisciplineReportTabProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={loading || downloadingPdf}
+              disabled={loading || downloadingPdf || downloadingWord}
               onClick={handleDownloadPdf}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-brand text-brand-contrast text-xs font-semibold rounded-sm hover:bg-brand-hover transition-colors shadow-sm cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-brand text-brand-contrast text-xs font-semibold rounded-sm hover:bg-brand-hover transition-colors shadow-sm cursor-pointer disabled:opacity-60"
             >
               <FilePdf size={17} weight="bold" />
               <span>{downloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลด PDF'}</span>
             </button>
 
+            <button
+              type="button"
+              disabled={loading || downloadingWord || downloadingPdf}
+              onClick={handleDownloadWord}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 border border-gold-border/35 bg-surface text-heading text-xs font-medium rounded-sm hover:bg-brand-soft hover:text-accent transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <FileDoc size={17} />
+              <span>{downloadingWord ? 'กำลังสร้าง Word...' : 'ดาวน์โหลด Word'}</span>
+            </button>
+
             <Link
               to={printUrl}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 border border-gold-border/35 bg-surface text-heading text-xs font-medium rounded-sm hover:bg-brand-soft hover:text-accent transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-gold-border/35 bg-surface text-heading text-xs font-medium rounded-sm hover:bg-brand-soft hover:text-accent transition-colors"
             >
               <Printer size={16} />
-              <span>เปิดหน้าพิมพ์ (A4)</span>
+              <span>หน้าพิมพ์</span>
               <ArrowSquareOut size={13} className="opacity-75" />
             </Link>
           </div>
@@ -219,7 +253,7 @@ export const DisciplineReportTab: React.FC<DisciplineReportTabProps> = ({
 
           <div className="inline-flex items-center gap-1.5 text-[11px] text-text-muted">
             <Info size={14} className="text-gold-text shrink-0" />
-            <span>ฝังฟอนต์ TH Sarabun PSK แท้ (หัวข้อ 18pt · เนื้อหา 16pt) · ใช้ได้ทุกเครื่อง</span>
+            <span>TH Sarabun PSK (18pt / 16pt) · ขอบกระดาษ บน 2.5 ซ้าย 3 ล่าง 2 ขวา 2 ซม.</span>
           </div>
         </div>
       </section>

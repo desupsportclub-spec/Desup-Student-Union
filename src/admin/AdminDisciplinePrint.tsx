@@ -5,7 +5,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, FilePdf, Printer } from '@phosphor-icons/react';
+import { ArrowLeft, FileDoc, FilePdf, Printer } from '@phosphor-icons/react';
 import { useAdminAuth } from './AdminAuthContext';
 import { AdminLogin } from './AdminLogin';
 import { Emblem } from '../components/common/Emblem';
@@ -27,6 +27,7 @@ import {
   DisciplineReportMode,
   downloadDisciplineReportPdf,
 } from '../lib/disciplinePdf';
+import { downloadDisciplineReportWord } from '../lib/disciplineWord';
 import { DisciplineReportSheet } from '../components/admin/discipline/DisciplineReportSheet';
 
 /**
@@ -43,6 +44,7 @@ export const AdminDisciplinePrint: React.FC = () => {
   const [records, setRecords] = useState<LateRecord[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingWord, setDownloadingWord] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const todayParts = useMemo(() => parseISODateParts(getTodayISODate()), []);
@@ -177,6 +179,28 @@ export const AdminDisciplinePrint: React.FC = () => {
     }
   };
 
+  const handleDownloadWord = async () => {
+    if (!activeMonthInfo) return;
+    setDownloadingWord(true);
+    setErrorMsg(null);
+    try {
+      await downloadDisciplineReportWord({
+        settings,
+        academicYearTH,
+        month: activeMonthInfo.month,
+        yearTH: activeMonthInfo.yearTH,
+        records,
+        mode,
+        showSignatureBlock: showSignature,
+      });
+    } catch (err) {
+      console.error('Failed to generate Word file:', err);
+      setErrorMsg('สร้างไฟล์ Word (.docx) ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setDownloadingWord(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-bg-alt text-text font-sans discipline-report-print-wrapper">
       {/* แถบเครื่องมือด้านบน (ซ่อนอัตโนมัติตอนพิมพ์) */}
@@ -247,12 +271,22 @@ export const AdminDisciplinePrint: React.FC = () => {
 
             <button
               type="button"
-              disabled={loadingData || downloadingPdf}
+              disabled={loadingData || downloadingPdf || downloadingWord}
               onClick={handleDownloadPdf}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-brand text-brand-contrast font-semibold rounded-sm hover:bg-brand-hover transition-colors shadow-sm cursor-pointer disabled:opacity-60"
             >
               <FilePdf size={16} weight="bold" />
               <span>{downloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลด PDF'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loadingData || downloadingWord || downloadingPdf}
+              onClick={handleDownloadWord}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 border border-gold-border/35 bg-surface text-heading font-medium rounded-sm hover:bg-brand-soft hover:text-accent transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <FileDoc size={16} />
+              <span>{downloadingWord ? 'กำลังสร้าง Word...' : 'ดาวน์โหลด Word'}</span>
             </button>
 
             <button
